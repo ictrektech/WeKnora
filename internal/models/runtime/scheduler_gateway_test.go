@@ -18,6 +18,8 @@ func TestSchedulerConnectionsUseDynamicPrivateTransport(t *testing.T) {
 		name string
 	}{
 		{"registered-model", types.ModelTypeKnowledgeQA, "registered/chat"},
+		{"remote-embedding", types.ModelTypeEmbedding, "ollama-node-example-embedding/bge-m3:latest"},
+		{"remote-rerank", types.ModelTypeRerank, "ollama-node-example-rerank/bge-reranker:latest"},
 		{"hybrag-ollama-qwen35-2b-qa", types.ModelTypeKnowledgeQA, "v-scheduler/ollama-qa/test"},
 		{"hybrag-ollama-qwen35-2b-vlm", types.ModelTypeVLLM, "v-scheduler/ollama-qa/test"},
 		{"hybrag-ollama-bge-m3-embedding", types.ModelTypeEmbedding, "v-scheduler/ollama-embedding/test"},

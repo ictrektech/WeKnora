@@ -38,6 +38,8 @@
   <a href="https://trendshift.io/repositories/15289"><img src="https://trendshift.io/api/badge/repositories/15289" alt="Tencent/WeKnora | Trendshift" width="220" height="48"/></a>
 </p>
 
+For VOS deployments, HybRAG keeps its V-Scheduler gateway URL and service authentication when the Scheduler node backend and Ollama containers are reorganized. See the [VOS package guide](ictrek.app/src/README.en.md#legacy-model-service-compatibility) for model selection and remote model IDs.
+
 ## Overview
 
 [WeKnora](https://weknora.weixin.qq.com) is an open-source, LLM-powered knowledge framework for enterprise document understanding, semantic retrieval and reasoning. It brings a team's documents together so they can be searched, reasoned over and kept up to date.

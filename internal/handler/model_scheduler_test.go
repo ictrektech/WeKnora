@@ -26,14 +26,14 @@ func TestSchedulerCatalogUsesServerBindingAndReturnsOnlyIDs(t *testing.T) {
 			r.Header.Get("Authorization") != "Bearer fixture-private-key" {
 			t.Fatal("incorrect gateway request")
 		}
-		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"data":[{"id":"registered/chat","secret":"hidden"},{"id":"registered/chat"},{"id":"embedding/bge"},{"id":""}]}`))}, nil
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"data":[{"id":"registered/chat","secret":"hidden"},{"id":"registered/chat"},{"id":"embedding/bge"},{"id":"v-scheduler/ollama-embedding/bge-m3:latest"},{"id":"ollama-node-example-embedding/bge-m3:latest"},{"id":""}]}`))}, nil
 	})
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest("GET", "/api/v1/models/scheduler", nil)
 	(&ModelHandler{}).ListSchedulerModels(c)
 	body := recorder.Body.String()
-	if recorder.Code != 200 || !strings.Contains(body, `"data":["registered/chat","embedding/bge"]`) || strings.Contains(body, "hidden") || strings.Contains(body, "fixture-private-key") {
+	if recorder.Code != 200 || !strings.Contains(body, `"data":["registered/chat","embedding/bge","v-scheduler/ollama-embedding/bge-m3:latest","ollama-node-example-embedding/bge-m3:latest"]`) || strings.Contains(body, "hidden") || strings.Contains(body, "fixture-private-key") {
 		t.Fatalf("unexpected catalog: %s", body)
 	}
 }
