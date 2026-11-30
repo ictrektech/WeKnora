@@ -8,12 +8,12 @@
 
 ## 结论与边界
 
-| 项目 | 本地开发默认值（保留旧 Model Hub 名称） |
+| 项目 | 本地开发默认值（V-Scheduler） |
 | --- | --- |
 | Model Hub 网络 | `vos_default` |
-| QA / 聊天 / VLM 上游 | `model-hub-ollama-qa:11535` |
-| Embedding 上游 | `model-hub-ollama-embedding:11535` |
-| ReRank 上游 | `model-hub-ollama-rerank:11434` |
+| QA / 聊天 / VLM 上游 | `v-scheduler-ollama:11535` |
+| Embedding 上游 | `v-scheduler-ollama:11536` |
+| ReRank 上游 | `v-scheduler-ollama:11436` |
 | 开发机 QA 端口 | `127.0.0.1:31535` |
 | 开发机 Embedding 端口 | `127.0.0.1:31536` |
 | 开发机 ReRank 端口 | `127.0.0.1:31537` |
@@ -26,10 +26,10 @@
   -> 127.0.0.1:31535 / 127.0.0.1:31536 / 127.0.0.1:31537
   -> model-hub-gateway 代理容器
   -> vos_default Docker 网络
-  -> QA/Embedding Gateway:11535 或 ReRank Ollama:11434
+  -> v-scheduler-ollama → QA 11535 / Embedding 11536 / ReRank 11436
 ```
 
-QA/Embedding 使用 `11535` Gateway（推理请求入口），保留该入口的槽位、阶段和速度统计。ReRank 与当前 VOS 安装包一致，使用 ictrek Ollama 的原生 `11434/v1/rerank`；此路径是否提供相同指标待验证。`35005` 是 Model Hub 后端管理 API，不是模型推理端口。Model Hub 的服务、模型预热和 Gateway 说明见 [VOS Model Hub 模型预热与常驻](../vos-ollama-prewarm.md)。
+V-Scheduler 的聊天和向量入口分别使用 `11535`、`11536`。代理的重排入口转到该进程的原生 `11436/v1/rerank`，保持原有请求行为。
 
 当前状态：
 
@@ -41,17 +41,17 @@ QA/Embedding 使用 `11535` Gateway（推理请求入口），保留该入口的
 
 ## 上游名称变更
 
-以下为旧代理的历史兼容配置；V-Scheduler 开发接入使用上面的 `scheduler` 配置。
+建议使用统一的 `scheduler` 开发配置。需要保留独立代理的开发环境可使用以下设置。
 
 当前主机的 V-Scheduler（管理模型服务的应用）在 `vos_default` 网络提供以下别名。在本地开发 `.env` 中设置已有脚本支持的覆盖值：
 
 ```env
-ICTREK_DEV_MODEL_HUB_QA_UPSTREAM=v-scheduler-ollama-qa:11535
-ICTREK_DEV_MODEL_HUB_EMBEDDING_UPSTREAM=v-scheduler-ollama-embedding:11535
-ICTREK_DEV_MODEL_HUB_RERANK_UPSTREAM=v-scheduler-ollama-rerank:11434
+ICTREK_DEV_MODEL_HUB_QA_UPSTREAM=v-scheduler-ollama:11535
+ICTREK_DEV_MODEL_HUB_EMBEDDING_UPSTREAM=v-scheduler-ollama:11536
+ICTREK_DEV_MODEL_HUB_RERANK_UPSTREAM=v-scheduler-ollama:11436
 ```
 
-按[创建代理容器](#创建代理容器)中的检查和重建步骤应用配置；仅重启旧容器不会更新其环境变量。宿主机 `31535`、`31536`、`31537` 端口不变，仍分别连接聊天、向量生成和重排服务。其他主机应先核对实际网络别名，继续使用旧 Model Hub 名称的主机不需要这些覆盖值。
+按[创建代理容器](#创建代理容器)中的检查和重建步骤应用配置；仅重启旧容器不会更新其环境变量。宿主机 `31535`、`31536`、`31537` 端口不变，仍分别连接聊天、向量生成和重排服务。使用独立 Model Hub 时，显式覆盖这三个变量为 `model-hub-ollama-qa:11535`、`model-hub-ollama-embedding:11535`、`model-hub-ollama-rerank:11434`。
 
 旧名称无法解析时，代理的 `ProxyHandler.handle` 捕获上游连接错误后直接关闭客户端连接，因此后端只收到 `EOF`；代理健康检查同时失败。这种情况应先检查代理目标，不必修改文档内容。
 
@@ -61,7 +61,7 @@ ICTREK_DEV_MODEL_HUB_RERANK_UPSTREAM=v-scheduler-ollama-rerank:11434
 
 已验证（2026-10-12）：本机已升级到 Model Hub `0.0.92`。开发代理已重建为三端口版本，`http://127.0.0.1:31537/v1/rerank` 返回 `200`。之前的 `connection refused` 来自旧代理缺少 `31537` 映射；升级 Model Hub 不会自动更新开发代理。
 
-在目标 VOS 主机确认：
+使用独立 Model Hub 的历史部署，可按下面的步骤核验容器。使用 V-Scheduler 时，核对 `vos_default` 中的 `v-scheduler-ollama` 与上表三个端口。
 
 1. Model Hub 已通过 VOS 安装并运行；ReRank 需 `>= 0.0.92` 版本提供下述接口。
 2. `model-hub-ollama-qa` 和 `model-hub-ollama-embedding` 已加入 `vos_default` 网络，并且对应模型已经下载或处于可按需启动状态。
@@ -151,9 +151,9 @@ docker run -d \
   -p "127.0.0.1:${QA_HOST_PORT}:11535" \
   -p "127.0.0.1:${EMBEDDING_HOST_PORT}:11536" \
   -p "127.0.0.1:${RERANK_HOST_PORT}:11537" \
-  -e MODEL_HUB_QA_UPSTREAM=model-hub-ollama-qa:11535 \
-  -e MODEL_HUB_EMBEDDING_UPSTREAM=model-hub-ollama-embedding:11535 \
-  -e MODEL_HUB_RERANK_UPSTREAM=model-hub-ollama-rerank:11434 \
+  -e MODEL_HUB_QA_UPSTREAM=v-scheduler-ollama:11535 \
+  -e MODEL_HUB_EMBEDDING_UPSTREAM=v-scheduler-ollama:11536 \
+  -e MODEL_HUB_RERANK_UPSTREAM=v-scheduler-ollama:11436 \
   -e MODEL_HUB_QA_LISTEN_PORT=11535 \
   -e MODEL_HUB_EMBEDDING_LISTEN_PORT=11536 \
   -e MODEL_HUB_RERANK_LISTEN_PORT=11537 \

@@ -98,15 +98,15 @@ def check_upstreams() -> int:
     endpoints = (
         os.environ.get(
             "MODEL_HUB_QA_UPSTREAM",
-            "model-hub-ollama-qa:11535",
+            "v-scheduler-ollama:11535",
         ),
         os.environ.get(
             "MODEL_HUB_EMBEDDING_UPSTREAM",
-            "model-hub-ollama-embedding:11535",
+            "v-scheduler-ollama:11536",
         ),
         os.environ.get(
             "MODEL_HUB_RERANK_UPSTREAM",
-            "model-hub-ollama-rerank:11434",
+            "v-scheduler-ollama:11436",
         ),
     )
     try:
@@ -125,17 +125,17 @@ def main() -> None:
     qa_upstream = parse_endpoint(
         os.environ.get(
             "MODEL_HUB_QA_UPSTREAM",
-            "model-hub-ollama-qa:11535",
+            "v-scheduler-ollama:11535",
         )
     )
     embedding_upstream = parse_endpoint(
         os.environ.get(
             "MODEL_HUB_EMBEDDING_UPSTREAM",
-            "model-hub-ollama-embedding:11535",
+            "v-scheduler-ollama:11536",
         )
     )
     rerank_upstream = parse_endpoint(
-        os.environ.get("MODEL_HUB_RERANK_UPSTREAM", "model-hub-ollama-rerank:11434")
+        os.environ.get("MODEL_HUB_RERANK_UPSTREAM", "v-scheduler-ollama:11436")
     )
     rerank_port = int(os.environ.get("MODEL_HUB_RERANK_LISTEN_PORT", "11537"))
     qa_port = int(

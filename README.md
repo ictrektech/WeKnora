@@ -40,6 +40,8 @@
 
 For VOS deployments, HybRAG keeps its V-Scheduler gateway URL and service authentication when the Scheduler node backend and Ollama containers are reorganized. See the [VOS package guide](ictrek.app/src/README.en.md#legacy-model-service-compatibility) for model selection and remote model IDs.
 
+The local development proxy uses role-specific Ollama ports. See the [development proxy guide](ictrek.app/docs/local-dev/model-hub-ollama-proxy.md) for the defaults and standalone Model Hub overrides.
+
 ## Overview
 
 [WeKnora](https://weknora.weixin.qq.com) is an open-source, LLM-powered knowledge framework for enterprise document understanding, semantic retrieval and reasoning. It brings a team's documents together so they can be searched, reasoned over and kept up to date.

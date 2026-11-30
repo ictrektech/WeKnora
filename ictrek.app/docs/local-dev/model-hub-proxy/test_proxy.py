@@ -9,15 +9,18 @@ import proxy
 
 
 class ProxyTest(unittest.TestCase):
-    def test_main_registers_rerank_listener(self):
+    def test_main_registers_role_specific_listeners(self):
         with patch.dict(proxy.os.environ, {}, clear=True), patch.object(
             proxy.sys, "argv", ["proxy.py"]
         ), patch.object(proxy, "start_listener") as listen, patch.object(
             proxy.time, "sleep", side_effect=KeyboardInterrupt
         ):
             proxy.main()
-        self.assertEqual(listen.call_args_list[-1].args,
-                         ("rerank", 11537, ("model-hub-ollama-rerank", 11434)))
+        self.assertEqual([call.args for call in listen.call_args_list], [
+            ("qa", 11535, ("v-scheduler-ollama", 11535)),
+            ("embedding", 11536, ("v-scheduler-ollama", 11536)),
+            ("rerank", 11537, ("v-scheduler-ollama", 11436)),
+        ])
 
     def test_rerank_request_and_response_are_preserved(self):
         received = []
@@ -62,7 +65,7 @@ class ProxyTest(unittest.TestCase):
             side_effect=[MagicMock(), MagicMock(), OSError("rerank offline")]
         ) as connect:
             self.assertEqual(proxy.check_upstreams(), 1)
-            self.assertEqual(connect.call_args.args[0], ("model-hub-ollama-rerank", 11434))
+            self.assertEqual(connect.call_args.args[0], ("v-scheduler-ollama", 11436))
 
 
 if __name__ == "__main__":

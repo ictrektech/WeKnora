@@ -192,7 +192,7 @@ ollama pull bge-m3
 ./ictrek.app/docs/local-dev/ictrek-dev.sh start-model-hub-proxy
 ```
 
-该 profile 的 QA/Embedding 要求 `model-hub-ollama-qa(-l4t)` 和 `model-hub-ollama-embedding(-l4t)` 在 `vos_default` 网络运行；ReRank 还需 Model Hub `>= 0.0.92` 的 `model-hub-ollama-rerank` 服务和已下载的 `qllama/bge-reranker-v2-m3:q8_0` 模型。代理将 `127.0.0.1:31535` 转发到 QA `11535`，将 `127.0.0.1:31536` 转发到 Embedding `11535`；本地 QA/VLM 通过 `OLLAMA_BASE_URL=http://127.0.0.1:31535`，Embedding 通过 OpenAI-compatible 的 `http://127.0.0.1:31536/v1`。QA/Embedding 不要直连原生 `11434` 或容器 bridge IP，否则会绕过 Gateway 指标。ReRank 通过 `127.0.0.1:31537/v1` 转发到与 VOS 包相同的 `model-hub-ollama-rerank:11434/v1`；其指标能力待验证。VOS 重启后只要上游服务仍使用同名网络 alias，代理不需要改地址。
+该 profile 默认通过 `vos_default` 复用 V-Scheduler 的 `v-scheduler-ollama`。代理将 `127.0.0.1:31535` 转发到 QA `11535`，将 `127.0.0.1:31536` 转发到 Embedding `11536`，将 `127.0.0.1:31537` 转发到原生 ReRank `11436`。使用独立 Model Hub 的环境可显式覆盖上游，见[代理配置](model-hub-ollama-proxy.md#上游名称变更)。
 
 `tc232` 配置也包含该 Model Hub ReRank 模型，作为非默认可选项；可手动运行 `start-model-hub-proxy`。旧代理只有两个端口，需要按 [代理更新步骤](model-hub-ollama-proxy.md#创建代理容器) 重建。模型配置从 YAML（模型配置文件）同步到开发数据库，并非自动列出 Model Hub 中的所有模型；重启 `$DEV app`/Air 后再刷新页面，已有智能体需手动选择并保存新模型。
 
@@ -250,9 +250,9 @@ PLAYWRIGHT_BASE_URL=http://127.0.0.1:5173 npm --prefix frontend run test:e2e
 | DocReader | `127.0.0.1:15051` | `/data/hybrag-dev-data/docreader` |
 | Neo4j Bolt | `bolt://127.0.0.1:27687` | `/data/hybrag-dev-data/neo4j` |
 | Neo4j Browser | `http://127.0.0.1:27474` | — |
-| Model Hub QA/VLM proxy | `http://127.0.0.1:31535` | 独立代理容器；上游 `model-hub-ollama-qa:11535` |
-| Model Hub Embedding proxy | `http://127.0.0.1:31536/v1` | 独立代理容器；上游 `model-hub-ollama-embedding:11535` |
-| Model Hub ReRank proxy | `http://127.0.0.1:31537/v1` | 独立代理容器；上游 `model-hub-ollama-rerank:11434` |
+| Model Hub QA/VLM proxy | `http://127.0.0.1:31535` | 独立代理容器；上游 `v-scheduler-ollama:11535` |
+| Model Hub Embedding proxy | `http://127.0.0.1:31536/v1` | 独立代理容器；上游 `v-scheduler-ollama:11536` |
+| Model Hub ReRank proxy | `http://127.0.0.1:31537/v1` | 独立代理容器；上游 `v-scheduler-ollama:11436` |
 | QA vLLM | `http://127.0.0.1:38118/v1` | 外部模型目录 |
 | bge-m3 vLLM | `http://127.0.0.1:32223/v1` | 外部模型目录 |
 | ReRank vLLM | `http://127.0.0.1:32224` | `/data/models/bge-reranker-v2-m3` |
@@ -340,9 +340,9 @@ go install github.com/air-verse/air@latest
 | `ICTREK_DEV_MODEL_HUB_QA_HOST_PORT` | `31535` | 宿主机 QA/VLM Ollama 代理端口，映射到代理 `11535`。 |
 | `ICTREK_DEV_MODEL_HUB_EMBEDDING_HOST_PORT` | `31536` | 宿主机 Embedding 代理端口，映射到代理 `11536`。 |
 | `ICTREK_DEV_MODEL_HUB_RERANK_HOST_PORT` | `31537` | 宿主机 ReRank 代理端口，映射到代理 `11537`。 |
-| `ICTREK_DEV_MODEL_HUB_QA_UPSTREAM` | `model-hub-ollama-qa:11535` | QA Gateway 上游；必须使用 VOS 网络 alias。 |
-| `ICTREK_DEV_MODEL_HUB_EMBEDDING_UPSTREAM` | `model-hub-ollama-embedding:11535` | Embedding Gateway 上游；必须使用 VOS 网络 alias。 |
-| `ICTREK_DEV_MODEL_HUB_RERANK_UPSTREAM` | `model-hub-ollama-rerank:11434` | ictrek Ollama 原生 ReRank 上游；与 VOS 包一致。 |
+| `ICTREK_DEV_MODEL_HUB_QA_UPSTREAM` | `v-scheduler-ollama:11535` | QA Gateway 上游；必须使用 VOS 网络 alias。 |
+| `ICTREK_DEV_MODEL_HUB_EMBEDDING_UPSTREAM` | `v-scheduler-ollama:11536` | Embedding Gateway 上游；必须使用 VOS 网络 alias。 |
+| `ICTREK_DEV_MODEL_HUB_RERANK_UPSTREAM` | `v-scheduler-ollama:11436` | ictrek Ollama 原生 ReRank 上游；使用重排角色的原生端口。 |
 | `ICTREK_DEV_MODEL_HUB_QA_BASE_URL` | `http://127.0.0.1:31535/v1` | 由 profile 根据 QA host port 写入；不要改为 `11434` 或 bridge IP。 |
 | `ICTREK_DEV_MODEL_HUB_EMBEDDING_BASE_URL` | `http://127.0.0.1:31536/v1` | 由 profile 根据 Embedding host port 写入；模型行使用 remote/OpenAI-compatible。 |
 | `ICTREK_DEV_MODEL_HUB_RERANK_BASE_URL` | `http://127.0.0.1:31537/v1` | ReRank 模型行地址；远程开发可通过 SSH 隧道或显式覆盖连接。修改代理端口时须同步此值。 |
@@ -382,6 +382,8 @@ go install github.com/air-verse/air@latest
 | `ICTREK_DEV_BATCH_EMBED_SIZE` | Ollama `4`，Model Hub `4`，tc232 `4` | embedding 单批大小。 |
 | `ICTREK_DEV_CONCURRENCY_POOL_SIZE` | Ollama `2`，Model Hub `1`，tc232 `4` | 应用侧 embedding 并发池。 |
 | `BUILTIN_MODELS_CONFIG` | 按 profile | 声明式内置模型配置；由 `setup` 自动写入。 |
+
+本地直连代理默认使用合并后的 V-Scheduler Ollama。使用独立 Model Hub 时可显式覆盖三个上游。生产接入使用统一网关。
 
 如果端口被占用，可以在 `.env` 中修改对应的 `ICTREK_DEV_*_PORT`，然后重新执行 `setup` 或直接运行 `start`。后端会读取脚本计算出的同一组端口；模型端口则只需要修改 URL。
 
