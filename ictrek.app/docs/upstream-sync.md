@@ -488,6 +488,8 @@ rg -n "Vivibit|www.vivibit.com|ictrektech/WeKnora|host.docker.internal|builtin_m
   frontend config ictrek.app docker-compose.yml docker-compose.override.yml
 ```
 
+在构建机完成迁移文件检查后，从源码根目录先运行 `make upstream-quick-check`。该目标先检查 Swagger，再跑仓储测试和向量库删除保护、独立问题生成模型的回归测试。若 Swagger 不一致，在构建机运行 `make docs` 重新生成，并将结果同步回本机工作树。快检通过后再执行本次所需的全量测试和前端构建。Swagger 此后有改动时，重新检查并构建前端，确保产物内嵌的是最终版本。
+
 前端源码或路由发生变化时，提交前必须完成类型检查；运行时代码、构建配置或依赖发生变化时，再执行构建。测试按受影响范围运行，全量测试交给大范围同步或 CI：
 
 ```bash
@@ -692,6 +694,14 @@ rg -n "Vivibit|www.vivibit.com|ictrektech/WeKnora|host.docker.internal|builtin_m
 For code-level verification, use the build path documented in
 `build-images.md`. Build and deployment should run on the selected remote host,
 not locally, unless the task explicitly asks for a local check.
+
+After the migration file checks, run `make upstream-quick-check` from the source
+root on the build host. It checks Swagger first, then runs the repository tests
+and regressions for vector-store deletion and independent question-generation
+models. If Swagger is out of sync, regenerate it with `make docs` on the build
+host and sync the generated files back to the local working tree. Run any required
+full suite or frontend build after the quick check passes. If Swagger changes again,
+repeat the check and rebuild the frontend so it bundles the final specification.
 
 If frontend source or routing changed, run before committing:
 

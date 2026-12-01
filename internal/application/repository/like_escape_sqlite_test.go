@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/Tencent/WeKnora/internal/testutil"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -57,7 +58,7 @@ func setupLikeEscapeTestDB(t *testing.T) *gorm.DB {
 	// The knowledges / knowledge_bases schemas are inlined by the existing
 	// helpers (AutoMigrate does not map their jsonb columns onto SQLite).
 	require.NoError(t, db.Exec(knowledgesTestDDL).Error)
-	require.NoError(t, db.Exec(knowledgeBasesTestDDL).Error)
+	require.NoError(t, db.Exec(testutil.KnowledgeBasesDDL).Error)
 	require.NoError(t, db.Exec(likeEscapeTestDDL).Error)
 	require.NoError(t, db.AutoMigrate(
 		&types.KnowledgeTag{},

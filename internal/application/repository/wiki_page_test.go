@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/testutil"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -1064,7 +1065,7 @@ func TestFindSimilarPagesSQLitePunctuationVariants(t *testing.T) {
 
 func TestCreateWikiPageRequiresActiveKnowledgeBase(t *testing.T) {
 	db := setupWikiPagesTestDB(t)
-	require.NoError(t, db.Exec(knowledgeBasesTestDDL).Error)
+	require.NoError(t, db.Exec(testutil.KnowledgeBasesDDL).Error)
 	kb := makeKB(nil)
 	require.NoError(t, db.Create(kb).Error)
 	ctx := context.Background()

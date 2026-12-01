@@ -114,6 +114,11 @@ test:
 	bash scripts/docker-entrypoint_test.sh
 	go test -tags sqlite_fts5 -v ./...
 
+.PHONY: upstream-quick-check
+upstream-quick-check: docs-check
+	go test -tags sqlite_fts5 ./internal/application/repository
+	go test -tags sqlite_fts5 ./internal/application/service -run '^Test(DeleteStore_Guard_|RegenerateChunkQuestionsUsesIndependentModel$$)'
+
 # Generate reviewed metadata + protocol overrides, then verify every model.
 .PHONY: model-catalog-generate model-catalog-check
 model-catalog-generate:

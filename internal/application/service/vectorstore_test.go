@@ -9,6 +9,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/models/embedding"
+	"github.com/Tencent/WeKnora/internal/testutil"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/stretchr/testify/assert"
@@ -827,11 +828,7 @@ func TestValidateConnectionConfig(t *testing.T) {
 // mock would not catch divergence between the row-lock path and the count.
 // ---------------------------------------------------------------------------
 
-// guardTestDDL inlines the subset of migrations/sqlite/000000_init.up.sql
-// that the delete-guard tests touch. We do not use AutoMigrate because the
-// KnowledgeBase struct carries `type:jsonb` GORM tags that SQLite cannot
-// map cleanly.
-const guardTestDDL = `
+const vectorStoresTestDDL = `
 CREATE TABLE IF NOT EXISTS vector_stores (
     id VARCHAR(36) NOT NULL PRIMARY KEY,
     name VARCHAR(255) NOT NULL,
@@ -843,48 +840,14 @@ CREATE TABLE IF NOT EXISTS vector_stores (
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     deleted_at DATETIME NULL
 );
-CREATE TABLE IF NOT EXISTS knowledge_bases (
-    profile_config TEXT,
-    generated_profile TEXT,
-    id VARCHAR(36) PRIMARY KEY,
-    name VARCHAR(255) NOT NULL,
-    description TEXT,
-    tenant_id INTEGER NOT NULL,
-    creator_id VARCHAR(36),
-    private_owner_id VARCHAR(128) NOT NULL DEFAULT '',
-    v_note_root_id VARCHAR(255) NOT NULL DEFAULT '',
-    type VARCHAR(32) NOT NULL DEFAULT 'document',
-    chunking_config TEXT NOT NULL DEFAULT '{}',
-    image_processing_config TEXT NOT NULL DEFAULT '{}',
-    embedding_model_id VARCHAR(64) NOT NULL,
-    summary_model_id VARCHAR(64) NOT NULL,
-    summary_compute_config TEXT,
-    cos_config TEXT NOT NULL DEFAULT '{}',
-    storage_provider_config TEXT DEFAULT NULL,
-    vlm_config TEXT NOT NULL DEFAULT '{}',
-    extract_config TEXT NULL DEFAULT NULL,
-    faq_config TEXT,
-    question_generation_config TEXT NULL,
-    auto_tag_config TEXT NULL,
-    is_temporary BOOLEAN NOT NULL DEFAULT 0,
-    is_pinned INTEGER NOT NULL DEFAULT 0,
-    pinned_at DATETIME NULL,
-    asr_config TEXT,
-		vector_store_id VARCHAR(36),
-		storage_backend_id VARCHAR(36),
-    wiki_config TEXT,
-    indexing_strategy TEXT,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    deleted_at DATETIME
-);
 `
 
 func newGuardTestService(t *testing.T) (*vectorStoreService, *gorm.DB, *mockStoreRegistry) {
 	t.Helper()
 	db, err := gorm.Open(sqlitedrv.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.Exec(guardTestDDL).Error)
+	require.NoError(t, db.Exec(vectorStoresTestDDL).Error)
+	require.NoError(t, db.Exec(testutil.KnowledgeBasesDDL).Error)
 
 	registry := newMockStoreRegistry()
 	svc := &vectorStoreService{
