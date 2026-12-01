@@ -18,6 +18,13 @@ case "${HYBRAG_API_PORT:-}" in
   *) RUNTIME_HYBRAG_API_PORT="${HYBRAG_API_PORT}" ;;
 esac
 
+# Only emit plain http(s) URLs: the value is interpolated into a JS string literal.
+RUNTIME_MCP_BASE_URL=""
+case "${MCP_BASE_URL:-}" in
+  *[!A-Za-z0-9._~:/%-]*) ;;
+  http://?*|https://?*) RUNTIME_MCP_BASE_URL="${MCP_BASE_URL}" ;;
+esac
+
 # 生成运行时配置文件，注入环境变量到前端
 FILE_MB=${MAX_FILE_SIZE_MB:-500}
 SKILL_MB=${MAX_SKILL_BUNDLE_SIZE_MB:-256}
@@ -33,7 +40,8 @@ window.__RUNTIME_CONFIG__ = {
   MAX_FILE_SIZE_MB: ${FILE_MB},
   MAX_SKILL_BUNDLE_SIZE_MB: ${SKILL_MB},
   DEFAULT_LOCALE: "${RUNTIME_DEFAULT_LOCALE}",
-  HYBRAG_API_PORT: ${RUNTIME_HYBRAG_API_PORT}
+  HYBRAG_API_PORT: ${RUNTIME_HYBRAG_API_PORT},
+  MCP_BASE_URL: "${RUNTIME_MCP_BASE_URL}"
 };
 EOF
 

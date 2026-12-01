@@ -291,10 +291,11 @@ func (r *ImageResolver) saveReferencedImage(
 	if ref.Filename != "" {
 		if cached, ok := savedRefs["__filename__:"+ref.Filename]; ok {
 			stored := StoredImage{
-				OriginalRef: refPath,
-				ServingURL:  cached.ServingURL,
-				MimeType:    cached.MimeType,
-				Analysis:    ref.Analysis,
+				OriginalRef:    refPath,
+				ServingURL:     cached.ServingURL,
+				MimeType:       cached.MimeType,
+				Analysis:       ref.Analysis,
+				SourceLocators: ref.SourceLocators,
 			}
 			savedRefs[refPath] = stored
 			return stored, true
@@ -317,11 +318,12 @@ func (r *ImageResolver) saveReferencedImage(
 	}
 
 	stored := StoredImage{
-		OriginalRef: refPath,
-		ServingURL:  servingURL,
-		MimeType:    ref.MimeType,
-		Analysis:    ref.Analysis,
-		NewlyStored: true,
+		OriginalRef:    refPath,
+		ServingURL:     servingURL,
+		MimeType:       ref.MimeType,
+		Analysis:       ref.Analysis,
+		NewlyStored:    true,
+		SourceLocators: ref.SourceLocators,
 	}
 	savedRefs[refPath] = stored
 	if ref.Filename != "" {

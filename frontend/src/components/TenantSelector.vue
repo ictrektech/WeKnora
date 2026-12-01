@@ -100,6 +100,8 @@ const pageSize = ref(20)
 const total = ref(0)
 const loading = ref(false)
 const searchTimer = ref<number | null>(null)
+let tenantRequestSeq = 0
+let isUnmounted = false
 
 const selectedTenantId = computed(() => authStore.selectedTenantId)
 // home 空间 id 来自 user.tenant_id（注册时分配、永不变）。不要读
@@ -177,33 +179,49 @@ const useLocalTenantOptions = () => {
 }
 
 const toggleDropdown = () => {
-  showDropdown.value = !showDropdown.value
   if (showDropdown.value) {
-    if (tenants.value.length === 0) {
-      useLocalTenantOptions()
-    }
-    nextTick(() => {
-      searchInput.value?.focus()
-    })
+    closeDropdown()
+    return
   }
+  showDropdown.value = true
+  if (tenants.value.length === 0 && !loading.value) {
+    void loadTenants()
+  }
+  nextTick(() => {
+    searchInput.value?.focus()
+  })
 }
 
-const closeDropdown = () => {
-  showDropdown.value = false
-  searchQuery.value = ''
-  currentPage.value = 1
-  if (searchTimer.value) {
+const cancelSearchTimer = () => {
+  if (searchTimer.value !== null) {
     clearTimeout(searchTimer.value)
     searchTimer.value = null
   }
 }
 
+const closeDropdown = () => {
+  const hadFilter = searchQuery.value.trim() !== ''
+  const hadPendingSearch = searchTimer.value !== null
+  showDropdown.value = false
+  searchQuery.value = ''
+  cancelSearchTimer()
+  tenantRequestSeq++
+  loading.value = false
+  // The cached list can still be filtered if the input was cleared during debounce.
+  if (hadFilter || hadPendingSearch) {
+    currentPage.value = 1
+    tenants.value = []
+    total.value = 0
+  }
+}
+
 const clearSearch = () => {
+  cancelSearchTimer()
   searchQuery.value = ''
   currentPage.value = 1
   tenants.value = []
   total.value = 0
-  useLocalTenantOptions()
+  void loadTenants()
 }
 
 const selectTenant = (tenantId: number) => {
@@ -247,8 +265,22 @@ const selectTenant = (tenantId: number) => {
 }
 
 const loadTenants = async (append = false) => {
-  if (loading.value) return
+  if (isUnmounted) return
+  if (!authStore.canAccessAllTenants) {
+    tenantRequestSeq++
+    loading.value = false
+    currentPage.value = 1
+    useLocalTenantOptions()
+    return
+  }
+  if (append) {
+    if (loading.value || searchTimer.value !== null || !hasMore.value) return
+  } else {
+    cancelSearchTimer()
+  }
 
+  const nextPage = append ? currentPage.value + 1 : 1
+  const seq = ++tenantRequestSeq
   loading.value = true
   try {
     const keyword = searchQuery.value.trim()
@@ -263,10 +295,11 @@ const loadTenants = async (append = false) => {
     const response = await searchTenants({
       keyword: keyword || undefined,
       tenant_id: tenantID,
-      page: currentPage.value,
+      page: nextPage,
       page_size: pageSize.value
     })
 
+    if (isUnmounted || seq !== tenantRequestSeq) return
     if (response.success && response.data) {
       if (append) {
         tenants.value = [...tenants.value, ...response.data.items]
@@ -274,6 +307,7 @@ const loadTenants = async (append = false) => {
         tenants.value = response.data.items
       }
       total.value = response.data.total
+      currentPage.value = nextPage
       authStore.setAllTenants(tenants.value)
     } else {
       if (isCrossWorkspaceDisabled(response.message)) {
@@ -282,28 +316,33 @@ const loadTenants = async (append = false) => {
       }
       MessagePlugin.error(response.message || t('tenant.loadTenantsFailed'))
     }
-  } catch (error: any) {
+  } catch (error) {
+    if (isUnmounted || seq !== tenantRequestSeq) return
     console.error('Failed to load tenants:', error)
-    if (isCrossWorkspaceDisabled(error?.message)) {
+    if (error instanceof Error && isCrossWorkspaceDisabled(error.message)) {
       useLocalTenantOptions()
       return
     }
     MessagePlugin.error(t('tenant.loadTenantsFailed'))
   } finally {
-    loading.value = false
+    if (!isUnmounted && seq === tenantRequestSeq) {
+      loading.value = false
+    }
   }
 }
 
 const handleSearchInput = () => {
-  if (searchTimer.value) {
-    clearTimeout(searchTimer.value)
-  }
+  cancelSearchTimer()
+  // Invalidate the active request before the next search starts.
+  tenantRequestSeq++
+  loading.value = false
 
   searchTimer.value = window.setTimeout(() => {
+    searchTimer.value = null
     currentPage.value = 1
     tenants.value = []
     total.value = 0
-    loadTenants()
+    loadTenants(false)
   }, 300)
 }
 
@@ -313,8 +352,7 @@ const handleScroll = () => {
   const { scrollTop, scrollHeight, clientHeight } = tenantListRef.value
   const isNearBottom = scrollHeight - scrollTop - clientHeight < 50
 
-  if (isNearBottom && hasMore.value && !loading.value) {
-    currentPage.value++
+  if (isNearBottom) {
     loadTenants(true)
   }
 }
@@ -340,6 +378,7 @@ const onTenantCreated = async (newTenant: TenantInfo) => {
   total.value = total.value + 1
   authStore.setAllTenants(tenants.value)
   await authStore.refreshFromAuthMe()
+  if (isUnmounted) return
   authStore.setSelectedTenant(newTenant.id, newTenant.name)
   // Newly-created tenant becomes the user's "last active" so re-login
   // lands here. Race against the existing grace window before reload.
@@ -349,15 +388,14 @@ const onTenantCreated = async (newTenant: TenantInfo) => {
 }
 
 onMounted(() => {
-  // 单工作区部署默认关闭跨工作区搜索；首屏先使用 /auth/me 已返回的
-  // memberships/current tenant，避免无意义请求 /tenants/search 触发 403 toast。
-  useLocalTenantOptions()
+  void loadTenants()
 })
 
 onUnmounted(() => {
-  if (searchTimer.value) {
-    clearTimeout(searchTimer.value)
-  }
+  isUnmounted = true
+  tenantRequestSeq++
+  cancelSearchTimer()
+  loading.value = false
 })
 </script>
 

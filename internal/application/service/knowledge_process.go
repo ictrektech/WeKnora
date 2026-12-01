@@ -958,6 +958,8 @@ func (s *knowledgeService) processChunks(ctx context.Context,
 			tenantInfo, err = s.tenantRepo.GetTenantByID(ctx, tenantInfo.ID)
 			if err != nil {
 				failWrite(err.Error())
+				s.failStage(ctx, knowledge.ID, types.StageEmbedding,
+					werrors.ErrCodeUnknown, "reload tenant storage failed", err)
 				if replacement == nil {
 					s.deleteUnindexedChunks(ctx, knowledge)
 				}
@@ -967,6 +969,8 @@ func (s *knowledgeService) processChunks(ctx context.Context,
 			effectiveUsed := max(int64(0), tenantInfo.StorageUsed-previousStorageSize)
 			if effectiveUsed+totalStorageSize > tenantInfo.StorageQuota {
 				failWrite("存储空间不足")
+				s.failStage(ctx, knowledge.ID, types.StageEmbedding,
+					werrors.ErrCodeStorageQuotaExceeded, "storage quota exceeded", nil)
 				if replacement == nil {
 					s.deleteUnindexedChunks(ctx, knowledge)
 				}
@@ -4406,6 +4410,9 @@ func (s *knowledgeService) ProcessManualUpdate(ctx context.Context, t *asynq.Tas
 	if payload.VNoteAttempt != "" {
 		ctx = types.WithVNoteAdmission(ctx, payload.VNoteAttempt)
 	}
+	if payload.Language != "" {
+		ctx = context.WithValue(ctx, types.LanguageContextKey, payload.Language)
+	}
 
 	tenantInfo, err := s.tenantRepo.GetTenantByID(ctx, payload.TenantID)
 	if err != nil {
@@ -4999,6 +5006,11 @@ func (s *knowledgeService) ProcessDocument(ctx context.Context, t *asynq.Task) e
 		for i := range sourceBlocks {
 			sourceBlocks[i].Locator.SourceHash = knowledge.FileHash
 		}
+		for i := range convertResult.ImageRefs {
+			for j := range convertResult.ImageRefs[i].SourceLocators {
+				convertResult.ImageRefs[i].SourceLocators[j].SourceHash = knowledge.FileHash
+			}
+		}
 	}
 	sanitizeReadResult(convertResult)
 	normalizeStarted := time.Now()
@@ -5304,8 +5316,15 @@ func (s *knowledgeService) convert(
 	if err == nil && result == nil {
 		err = fmt.Errorf("document parser returned no result")
 	}
-	// Parser resource limits are permanent document rejections, not transient reader failures.
-	if errors.Is(err, docparser.ErrCSVMarkdownTooLarge) || errors.Is(err, anydoc.ErrResourceLimit) {
+	// These rejections cannot succeed on a retry of the same document.
+	var rejectionCause error
+	switch {
+	case errors.Is(err, anydoc.ErrEncrypted):
+		rejectionCause = err
+		result, err = &types.ReadResult{
+			Error: "This document is encrypted. Upload a copy without password protection.",
+		}, nil
+	case errors.Is(err, docparser.ErrCSVMarkdownTooLarge), errors.Is(err, anydoc.ErrResourceLimit):
 		result, err = &types.ReadResult{Error: err.Error()}, nil
 	}
 	if err != nil {
@@ -5331,7 +5350,7 @@ func (s *knowledgeService) convert(
 			logger.Errorf(ctx, "failed to persist parser error for %s: %v", knowledge.ID, err)
 		}
 		s.failStage(ctx, knowledge.ID, types.StageDocReader,
-			werrors.ErrCodeDocReaderParseFailed, result.Error, nil)
+			werrors.ErrCodeDocReaderParseFailed, result.Error, rejectionCause)
 		return nil, nil
 	}
 	if result.DocumentComputed && result.Metadata["docreader_node"] == docparser.ComputeNodeLocal {
@@ -5763,6 +5782,9 @@ func (s *knowledgeService) ProcessKnowledgeListReparse(ctx context.Context, t *a
 		return err
 	}
 	ctx = payload.Initiator.Apply(ctx)
+	if payload.Language != "" {
+		ctx = context.WithValue(ctx, types.LanguageContextKey, payload.Language)
+	}
 	taskID, _ := asynq.GetTaskID(ctx)
 	ctx = withKBActivityTask(ctx, taskID, kbActivityTrigger(ctx))
 

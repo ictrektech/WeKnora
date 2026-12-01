@@ -510,9 +510,6 @@ func (s *knowledgeService) createKnowledgeFromURL(ctx context.Context,
 	return knowledge, nil
 }
 
-// maxFileURLSize is the maximum allowed file size for file URL import (10MB)
-const maxFileURLSize = 10 * 1024 * 1024
-
 // extractFileNameFromURL extracts the filename from a URL path
 func extractFileNameFromURL(rawURL string) string {
 	u, err := url.Parse(rawURL)
@@ -1205,6 +1202,7 @@ func (s *knowledgeService) enqueueManualProcessing(ctx context.Context,
 		KnowledgeBaseID: knowledge.KnowledgeBaseID,
 		Content:         content,
 		NeedCleanup:     needCleanup,
+		Language:        types.LanguageFromContextOrDefault(ctx),
 	}
 	if knowledge.Channel == "vnote" {
 		payload.VNoteAttempt = knowledge.GetMetadata()["vnote_attempt"]

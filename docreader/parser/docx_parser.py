@@ -11,10 +11,22 @@ from io import BytesIO
 from multiprocessing import Manager
 from typing import Any, Dict, List, Optional, Tuple
 
-
 # patch from https://github.com/python-openxml/python-docx/issues/1105#issuecomment-1298075246
 from docx.opc.pkgreader import _SerializedRelationships, _SerializedRelationship
 from docx.opc.oxml import parse_xml
+
+DOCX_TEMP_IMAGE_PREFIX = os.path.join(tempfile.gettempdir(), "docx_img_")
+
+
+def _is_docx_temp_image(path: str) -> bool:
+    """Whether `path` names an image this module wrote for a page under the temp dir.
+
+    The directory `_save_image_to_temp` creates lives under the host's temp root,
+    which is only `/tmp` on Linux: comparing against that literal leaked every
+    image (and one directory each) on Windows and macOS.
+    """
+    return path.startswith(DOCX_TEMP_IMAGE_PREFIX)
+
 
 def load_from_xml_v2(baseURI, rels_item_xml):
     """
@@ -185,14 +197,16 @@ def table_to_gfm_markdown(table: Any) -> str:
     return "\n".join(lines)
 
 
-def _table_source_block(table: Any, table_index: int) -> Optional[Dict[str, Any]]:
+def _table_source_block(
+    table: Any, table_index: int, *, skip_empty: bool = False
+) -> Optional[Dict[str, Any]]:
     """Build a source block whose text is the rendered GFM table."""
     rows: List[List[str]] = []
     for row in table.rows:
         cells = [_gfm_cell_text(_cell_text(cell)) for cell in row.cells]
         if cells:
             rows.append([""] * row.grid_cols_before + cells + [""] * row.grid_cols_after)
-    if not rows:
+    if not rows or (skip_empty and not any(any(row) for row in rows)):
         return None
 
     width = max(len(row) for row in rows)
@@ -459,69 +473,31 @@ class DocxParser(BaseParser):
             )
             source_blocks = []
 
-            # Extract paragraph text
-            para_count = len(doc.paragraphs)
-            logger.info(f"Extracting text from {para_count} paragraphs")
-            para_with_text = 0
-            for i, para in enumerate(doc.paragraphs):
-                if i % 100 == 0:
-                    logger.info(f"Processing paragraph {i + 1}/{para_count}")
-                if para.text.strip():
-                    source_blocks.append({
-                        "unit_id": f"paragraph-{i + 1}",
-                        "kind": "paragraph",
-                        "text": para.text.strip(),
-                    })
-                    para_with_text += 1
-
-            logger.info(f"Extracted text from {para_with_text}/{para_count} paragraphs")
-
-            # Extract table text
-            table_count = len(doc.tables)
-            logger.info(f"Extracting text from {table_count} tables")
-            tables_with_content = 0
-            rows_processed = 0
-            for i, table in enumerate(doc.tables):
-                if i % 10 == 0:
-                    logger.info(f"Processing table {i + 1}/{table_count}")
-
-                table_has_content = False
-                for row in table.rows:
-                    rows_processed += 1
-                    row_text = " | ".join(
-                        [cell.text.strip() for cell in row.cells if cell.text.strip()]
-                    )
-                    if row_text:
-                        children = []
-                        cursor = 0
-                        for cell_index, cell_text in enumerate(
-                            [cell.text.strip() for cell in row.cells if cell.text.strip()]
-                        ):
-                            cell_start = row_text.find(cell_text, cursor)
-                            if cell_start < 0:
-                                continue
-                            children.append({
-                                "unit_id": f"table-{i + 1}-row-{rows_processed}-cell-{cell_index + 1}",
-                                "kind": "table-cell",
-                                "source_start": cell_start,
-                                "source_end": cell_start + len(cell_text),
-                            })
-                            cursor = cell_start + len(cell_text)
+            # Walk the body in document order, including content controls.
+            paragraph_index = 0
+            table_index = 0
+            for block_index, (element, direct) in enumerate(_block_children(doc.element.body)):
+                if element.tag == _W_P:
+                    if direct:
+                        paragraph_index += 1
+                    text = _paragraph_text(element).strip()
+                    if text:
+                        unit_id = (
+                            f"paragraph-{paragraph_index}" if direct
+                            else f"wrapped-paragraph-{block_index + 1}"
+                        )
                         source_blocks.append({
-                            "unit_id": f"table-{i + 1}-row-{rows_processed}",
-                            "kind": "table-row",
-                            "text": row_text,
-                            "children": children,
+                            "unit_id": unit_id,
+                            "kind": "paragraph",
+                            "text": text,
                         })
-                        table_has_content = True
+                    continue
 
-                if table_has_content:
-                    tables_with_content += 1
-
-            logger.info(
-                f"Extracted content from {tables_with_content}/{table_count} tables, "
-                f"processed {rows_processed} rows"
-            )
+                table = Table(element, doc._body)
+                source_block = _table_source_block(table, table_index, skip_empty=True)
+                if source_block:
+                    source_blocks.append(source_block)
+                table_index += 1
 
             # Combine text
             result_text, source_units = assemble_source_blocks(source_blocks)
@@ -922,21 +898,22 @@ class Docx:
             )
 
         temp_file_path = self._prepare_document_sharing(binary)
+        try:
+            # Prepare multiprocess processing arguments
+            args_list = self._prepare_multiprocess_args(
+                pages_to_process,
+                from_page,
+                to_page,
+                doc_contains_images,
+                temp_file_path,
+            )
 
-        # Prepare multiprocess processing arguments
-        args_list = self._prepare_multiprocess_args(
-            pages_to_process,
-            from_page,
-            to_page,
-            doc_contains_images,
-            temp_file_path,
-        )
-
-        # Execute multiprocess tasks
-        self._execute_multiprocess_tasks(args_list, max_workers)
-
-        # Clean up temporary file
-        self._cleanup_temp_file(temp_file_path)
+            # Execute multiprocess tasks
+            self._execute_multiprocess_tasks(args_list, max_workers)
+        finally:
+            # A worker that dies takes the run with it; the copy of the whole
+            # document it was reading must not stay on disk after that.
+            self._cleanup_temp_file(temp_file_path)
 
     def _check_document_has_images(self):
         """Check if the document contains images
@@ -1086,8 +1063,8 @@ class Docx:
                 # Collect temporary image paths for later cleanup
                 for line in page_lines:
                     for image_data in line.images:
-                        if image_data.local_path and image_data.local_path.startswith(
-                            "/tmp/docx_img_"
+                        if image_data.local_path and _is_docx_temp_image(
+                            image_data.local_path
                         ):
                             temp_img_paths.add(image_data.local_path)
 
@@ -1260,9 +1237,7 @@ class Docx:
                     # Delete temporary directory (if empty)
                     try:
                         temp_dir = os.path.dirname(path)
-                        if temp_dir.startswith("/tmp/docx_img_") and os.path.exists(
-                            temp_dir
-                        ):
+                        if _is_docx_temp_image(temp_dir) and os.path.exists(temp_dir):
                             os.rmdir(temp_dir)
                     except OSError:
                         # If directory is not empty, ignore error

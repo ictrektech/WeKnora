@@ -67,6 +67,9 @@ func (m *questionSelectionModels) GetChatModel(_ context.Context, id string) (ch
 
 func TestRegenerateChunkQuestionsUsesIndependentModel(t *testing.T) {
 	f := newDocumentWriteFixture(t)
+	f.svc.config = &config.Config{
+		Conversation: &config.ConversationConfig{GenerateQuestionsPrompt: "generate questions"},
+	}
 	f.kbs.values["kb"].SummaryModelID = "summary"
 	f.kbs.values["kb"].QuestionGenerationConfig = &types.QuestionGenerationConfig{ModelID: "questions"}
 	stop := errors.New("stop before generation")

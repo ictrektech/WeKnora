@@ -12,7 +12,7 @@ import (
 )
 
 // knowledgeBasesTestDDL mirrors the `knowledge_bases` section of
-// migrations/sqlite/000000_init.up.sql. We inline the DDL here instead of
+// the SQLite migrations. We inline the DDL here instead of
 // using GORM AutoMigrate because KnowledgeBase carries fields tagged with
 // `type:jsonb`, which AutoMigrate does not map cleanly onto SQLite.
 const knowledgeBasesTestDDL = `
@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS knowledge_bases (
     image_processing_config TEXT NOT NULL DEFAULT '{}',
     embedding_model_id VARCHAR(64) NOT NULL,
     summary_model_id VARCHAR(64) NOT NULL,
+    summary_compute_config TEXT,
     cos_config TEXT NOT NULL DEFAULT '{}',
     storage_provider_config TEXT DEFAULT NULL,
     vlm_config TEXT NOT NULL DEFAULT '{}',

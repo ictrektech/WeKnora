@@ -71,6 +71,17 @@ KeyRecord字段为 `id:integer,scope_type:string,owner_user_id?:string,name:stri
 
 /knowledge-search支持无会话检索，仍受授权范围限制。上传/URL导入/手工知识创建返回文档ID不表示解析索引完成，需轮询相应知识/任务状态。重复文件或URL可能409并返回已有Knowledge；超时后先核对任务，不盲目重复入库。停止、删除有不同权限和副作用；删除文档不能代替取消对话或卸载Scheduler权重，应使用对应流程的实际操作。
 
+URL 导入远程文件默认限 10 MB。后端的 `MAX_FILE_URL_SIZE_MB` 可调整该值，实际限制取它和 `MAX_FILE_SIZE_MB` 的较小值。
+
+重解析支持按知识库指定范围。路径中的 `id` 是知识库 ID，`knowledge_id` 是文档 ID。两条路由均使用 JSON 和用户会话或知识库范围内的 `ingest` API Key，并校验知识库创建者或管理员身份及写权限。
+
+| 方法与路径 | 请求 | 成功 |
+| --- | --- | --- |
+| POST `/knowledge-bases/{id}/knowledge/{knowledge_id}/reparse` | 可选 `process_config`。省略请求体时沿用原解析配置。 | 200，`data` 为已提交处理的文档 |
+| POST `/knowledge-bases/{id}/knowledge/batch-reparse` | 必须提供 `ids`，去除空白和重复后最多 200 个 ID。可选 `kb_id` 必须与路径一致，可选 `process_config` 应用于整批文档。 | 200，`data` 包含 `task_id` 和 `reparse_count` |
+
+文档必须属于路径中的知识库，范围不符或参数无效时返回 400，权限不足时返回 403。200 表示任务已提交，随后查询文档的解析状态。解析配置中的 `parser_engine_rules` 省略或为 `null` 时继承知识库，传 `[]` 时使用默认解析引擎。`chunking_config.token_limit` 省略或为 `null` 时继承知识库，传 `0` 时按字符分块，正值覆盖 Token 预算。
+
 ```bash
 BASE='https://<VOS_HOST>:<VOS_PORT>/app/com.ictrek.hybrag/api/v1'
 curl --fail-with-body -H "X-API-Key: $HYBRAG_KEY" "$BASE/auth/me"

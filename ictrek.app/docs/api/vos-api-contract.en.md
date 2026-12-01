@@ -84,6 +84,17 @@ For read-only integration, create `retrieve`/`chat` within selected KBs, call `/
 
 Sessionless `/knowledge-search` retrieves within the allowed scope. Upload/import/manual knowledge creation returns a knowledge/document ID, not proof that parsing/indexing has completed. Poll the matching knowledge/task status. A duplicate upload/URL can return409 with an existing Knowledge in data; do not blindly enqueue duplicate ingestion after a timeout. Stop/delete operations have distinct ownership and side effects; deleting a document is not a generic way to cancel a conversation or unload Scheduler weights. Use the documented task/conversation operations for their actual scope.
 
+Remote file imports have a 10 MB default limit. The backend can set `MAX_FILE_URL_SIZE_MB`. The effective limit is the lower of that value and `MAX_FILE_SIZE_MB`.
+
+Reparse requests can be scoped to a knowledge base. The path uses `id` for the knowledge base ID and `knowledge_id` for the document ID. Both routes accept JSON and a user session or an `ingest` API key scoped to the knowledge base. The caller must have write permission and be the knowledge base creator or an administrator.
+
+| Method and path | Request | Success |
+| --- | --- | --- |
+| POST `/knowledge-bases/{id}/knowledge/{knowledge_id}/reparse` | Optional `process_config`. Omitting the body keeps the existing configuration. | 200 with the submitted document in `data` |
+| POST `/knowledge-bases/{id}/knowledge/batch-reparse` | Required `ids` with up to 200 nonblank, unique document IDs. Optional `kb_id` must match the path. Optional `process_config` applies to the entire batch. | 200 with `task_id` and `reparse_count` in `data` |
+
+Documents must belong to the knowledge base in the path. An invalid request or scope mismatch returns 400 and insufficient permission returns 403. Poll document parse status after the request returns 200. An omitted or `null` `parser_engine_rules` inherits the knowledge base rules, and `[]` uses the default parser. An omitted or `null` `chunking_config.token_limit` inherits the knowledge base budget, `0` uses character-based chunking, and a positive value overrides the token budget.
+
 ```bash
 BASE='https://<VOS_HOST>:<VOS_PORT>/app/com.ictrek.hybrag/api/v1'
 curl --fail-with-body -H "X-API-Key: $HYBRAG_KEY" "$BASE/auth/me"
