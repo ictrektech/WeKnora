@@ -161,7 +161,7 @@ validate_staged_files() {
   local profile_spec profile sheet_title
   for profile_spec in "${PROFILES[@]}"; do
     IFS='|' read -r profile sheet_title <<< "$profile_spec"
-    expected_profiles+=("${profile}-cpu")
+    expected_profiles+=("${profile}-cpu" "$profile")
   done
   "${PYTHON_BIN}" - "${STAGE_DIR}/manifest.yml" "${STAGE_DIR}/docker-compose.yml" "${expected_profiles[@]}" <<'PYPROFILE' \
     || die "manifest/docker-compose profile contract validation failed"
@@ -248,7 +248,7 @@ PYCONFIG
 
   if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
     local profile
-    for profile in amd-cpu arm-cpu; do
+    for profile in "${expected_profiles[@]}"; do
       docker compose --env-file "${STAGE_DIR}/.env" -f "${STAGE_DIR}/docker-compose.yml" --profile "$profile" config >/dev/null \
         || die "docker compose config failed for profile ${profile}"
     done

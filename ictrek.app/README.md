@@ -184,7 +184,7 @@ commit 或写入 `.git-commit`，否则系统设置会显示 `(unknown)`。
 
 前端镜像还必须能在 VOS 子路径 `/app/com.ictrek.hybrag/` 下运行。HybRAG 前端构建使用相对静态资源路径，并在运行时按当前 URL 注入 base；API 请求、Vue Router history 和登录跳转都会复用同一个 base。这样同一个 `weknora-ui` 镜像既能在普通根路径部署，也能被 VOS iframe 作为 `/app/com.ictrek.hybrag/` 页面打开。若以后修改 `frontend/index.html`、`frontend/embed.html`、`frontend/vite.config.ts` 或 `frontend/src/utils/app-base.ts`，需要在 VOS 实机中验证 `/app/com.ictrek.hybrag/` 下的 `assets`、`config.js`、`tdesign-icons` 和 `/api/v1/auth/vos-sso` 均不再落到 VOS 根路径 404。
 
-脚本还会解析 `manifest.yml`、`configs.yml`、`routers.yml` 和 `docker-compose.yml`，防止生成 YAML 语法错误的安装包。`manifest.yml` 必须声明 VOS 安装 UI 使用的 `profiles`，profile 名只能使用小写字母、数字和连字符，并且必须与 `docker-compose.yml` 的 compose profile 完全一致；飞书 sheet 名只允许出现在打包脚本的映射关系中。如果运行环境有 Docker Compose，会额外对 `amd`、`arm` 两个 profile 执行 `docker compose config`，提前发现未展开镜像变量、profile 服务缺失或 compose 语法问题。
+脚本还会解析 `manifest.yml`、`configs.yml`、`routers.yml` 和 `docker-compose.yml`，防止生成 YAML 语法错误的安装包。`manifest.yml` 必须声明 VOS 安装 UI 使用的 `profiles`，profile 名只能使用小写字母、数字和连字符，并且必须与 `docker-compose.yml` 的 compose profile 完全一致；飞书 sheet 名只允许出现在打包脚本的映射关系中。如果运行环境有 Docker Compose，会额外对 `amd-cpu`、`arm-cpu`、`amd`、`arm` 四个 profile 执行 `docker compose config`，提前发现未展开镜像变量、profile 服务缺失或 compose 语法问题。
 
 ## 安装与升级
 
@@ -194,7 +194,7 @@ commit 或写入 `.git-commit`，否则系统设置会显示 `(unknown)`。
 - `com.ictrek.pgv`：提供 `shared-pgv:5432` PostgreSQL/pgvector 服务。统一源码与发布仓库已迁至 `ictrektech/pgv`，打包时从该仓库解析 PGV 最新发布版本；应用 ID 与连接参数不变。PGV 新增的共享 Redis 使用 `pgv-redis`，HybRAG 现有的 `hybrag-redis` 连接不在本次源码迁移中自动切换。
 - `com.ictrek.mcphub`（可选）：安装并运行后，HybRAG 可通过共享网络自动发现当前 VOS 用户可访问的 MCP 服务。未安装时其他 MCP 功能不受影响。
 
-HybRAG 安装包不启动 Model Hub 和 PGV，也不启动自己的 Ollama。安装包只包含 HybRAG app、frontend、docreader、sandbox、Redis 和 Neo4j。安装时选择 `amd` 或 `arm` profile，VOS 会按包内 `.env` 拉取飞书表中记录的四个 HybRAG 镜像。
+HybRAG 安装包不启动 Model Hub 和 PGV，也不启动自己的 Ollama。安装包只包含 HybRAG app、frontend、docreader、sandbox、Redis 和 Neo4j。新安装选择 `amd-cpu` 或 `arm-cpu` profile；0.1.88 及更早版本升级时保留旧 `amd`/`arm` profile。VOS 会按包内 `.env` 拉取飞书表中记录的四个 HybRAG 镜像。
 
 HybRAG 私有数据统一使用 VOS 分配的 `VOS_APP_STORAGE_PATH`，并放入 `files/`、`docreader/`、`redis/`、`neo4j/` 子目录。安装表单不再提供这些宿主机路径，也不允许修改固定的 `/var/run/docker.sock` 挂载。
 
@@ -414,16 +414,20 @@ ERROR: column "scope_type" does not exist
 
 ## Profiles
 
-HybRAG 自身不再启动 Ollama，Model Hub 负责 GPU/无 GPU、L4T、Thor 等运行时差异，因此本应用只发布 2 个 profile。
+HybRAG 自身不再启动 Ollama，Model Hub 负责 GPU/无 GPU、L4T、Thor 等运行时差异，因此本应用只发布 2 个新 profile，并保留 2 个旧版兼容 profile。
 
 | profile | 飞书 sheet | 说明 |
 | --- | --- | --- |
-| `amd` | `AMD_with_cuda` | x86_64 / AMD 通用 HybRAG |
-| `arm` | `ARM_with_cuda` | ARM 通用 HybRAG |
+| `amd-cpu` | `AMD_with_cuda` | x86_64 / AMD 通用 HybRAG，新安装使用 |
+| `arm-cpu` | `ARM_with_cuda` | ARM 通用 HybRAG，新安装使用 |
+| `amd` | `AMD_with_cuda` | 仅用于 0.1.88 及更早版本升级 |
+| `arm` | `ARM_with_cuda` | 仅用于 0.1.88 及更早版本升级 |
 
 安装时由 VOS 指定其中一个 profile。手动检查 compose 时也必须只启用一个 profile：
 
 ```bash
+docker compose --profile amd-cpu config
+docker compose --profile arm-cpu config
 docker compose --profile amd config
 docker compose --profile arm config
 ```

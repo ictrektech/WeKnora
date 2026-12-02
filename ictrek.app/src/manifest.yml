@@ -54,6 +54,8 @@ profiles:
     arch: amd64
   conflicts:
   - arm-cpu
+  - amd
+  - arm
 - name: arm-cpu
   title:
     zh-CN: ARM64
@@ -65,6 +67,34 @@ profiles:
     arch: arm64
   conflicts:
   - amd-cpu
+  - amd
+  - arm
+- name: amd
+  title:
+    zh-CN: AMD64（旧版兼容）
+    en: AMD64 (legacy)
+  description:
+    zh-CN: 仅用于从 0.1.88 及更早版本升级；新安装请选择 AMD64。
+    en: Upgrade compatibility for 0.1.88 and earlier; choose AMD64 for new installs.
+  caps:
+    arch: amd64
+  conflicts:
+  - amd-cpu
+  - arm-cpu
+  - arm
+- name: arm
+  title:
+    zh-CN: ARM64（旧版兼容）
+    en: ARM64 (legacy)
+  description:
+    zh-CN: 仅用于从 0.1.88 及更早版本升级；新安装请选择 ARM64。
+    en: Upgrade compatibility for 0.1.88 and earlier; choose ARM64 for new installs.
+  caps:
+    arch: arm64
+  conflicts:
+  - amd-cpu
+  - arm-cpu
+  - amd
 require-profiles: true
 
 storage:

@@ -1,6 +1,6 @@
 # HybRAG
 
-升级时保留应用存储，为旧 `amd` 和 `arm` 分别选择 `amd-cpu` 和 `arm-cpu`。通过 VOS API 升级时显式传入新 `profiles`。回退时选择旧版本对应选项。应用 API 保持一致。
+新安装使用 `amd-cpu` 或 `arm-cpu`。为兼容 0.1.88 及更早版本的已安装实例，本包同时保留旧 `amd`/`arm` profile；旧实例可以直接升级，升级时保留应用存储。回退时选择旧版本对应选项。应用 API 保持一致。
 
 HybRAG 是企业知识库、RAG 问答、Wiki 知识图谱和智能体平台。本 VOS 包使用 pull 模式安装 HybRAG 运行组件，默认复用 Model Hub 已预热并常驻的 QA、图片理解和 embedding 后端。为避免额外构建和飞书列迁移，镜像仓库名仍沿用已发布的 `weknora*` 镜像；VOS 应用名、app id、路由和容器服务名使用 HybRAG。
 
@@ -16,7 +16,7 @@ HybRAG 是企业知识库、RAG 问答、Wiki 知识图谱和智能体平台。�
 
 ## Profile
 
-安装时只需要选择一个 profile：`amd` 或 `arm`。HybRAG 自身不启动 Ollama，可选的 V-Scheduler 或 Model Hub 负责本地模型运行时差异，因此 HybRAG 包只保留 AMD64 和 ARM64 两种应用 profile。
+安装时只需要选择一个 profile：新安装使用 `amd-cpu` 或 `arm-cpu`；`amd`/`arm` 仅用于兼容 0.1.88 及更早版本的升级。HybRAG 自身不启动 Ollama，可选的 V-Scheduler 或 Model Hub 负责本地模型运行时差异，因此 HybRAG 包只保留 AMD64 和 ARM64 两种硬件方向。
 
 ## 安装配置
 
