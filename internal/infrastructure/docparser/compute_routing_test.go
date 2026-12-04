@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net"
 	"net/http/httptest"
 	"os"
@@ -51,6 +52,88 @@ func TestComputeRoutingWeightedAndOrdered(t *testing.T) {
 	cfg.Strategy = localComputeStrategy
 	if got := r.choose(cfg, nodes).node.Origin; got != "a" {
 		t.Fatalf("ordered route chose %s", got)
+	}
+}
+
+func TestComputeRoutingKeepsLocalFallbackLast(t *testing.T) {
+	const token = "private-node-token"
+	localWeight := 7
+	normalized, err := normalizeComputeConfig(ComputeRoutingConfig{
+		Enabled:  true,
+		Strategy: weightedComputeStrategy,
+		Nodes: []ComputeNode{
+			{Origin: ComputeNodeLocal, Weight: localWeight},
+			{Origin: "https://192.0.2.10:443", Token: token, Weight: 3},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(normalized.Nodes) != 2 {
+		t.Fatalf("expected remote and local nodes, got %+v", normalized.Nodes)
+	}
+	if normalized.Nodes[0].Origin != "https://192.0.2.10:443" ||
+		normalized.Nodes[1].Origin != ComputeNodeLocal ||
+		normalized.Nodes[1].Weight != localWeight {
+		t.Fatalf("local fallback must stay last and keep its weight: %+v", normalized.Nodes)
+	}
+}
+
+func TestComputeRoutingAddsLocalFallbackWhenMissing(t *testing.T) {
+	const token = "private-node-token"
+	normalized, err := normalizeComputeConfig(ComputeRoutingConfig{
+		Enabled:  true,
+		Strategy: localComputeStrategy,
+		Nodes: []ComputeNode{
+			{Origin: "https://192.0.2.11:443", Token: token, Weight: 1},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(normalized.Nodes) != 2 || normalized.Nodes[1].Origin != ComputeNodeLocal ||
+		normalized.Nodes[1].Weight != 1 {
+		t.Fatalf("expected an appended local fallback, got %+v", normalized.Nodes)
+	}
+}
+
+func TestComputeRoutingDoesNotAddLocalFallbackWhenDisabled(t *testing.T) {
+	const token = "private-node-token"
+	normalized, err := normalizeComputeConfig(ComputeRoutingConfig{
+		Enabled:  false,
+		Strategy: localComputeStrategy,
+		Nodes: []ComputeNode{
+			{Origin: "https://192.0.2.12:443", Token: token, Weight: 1},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(normalized.Nodes) != 1 || normalized.Nodes[0].Origin == ComputeNodeLocal {
+		t.Fatalf("disabled routing must keep its saved nodes unchanged: %+v", normalized.Nodes)
+	}
+}
+
+func TestComputeRoutingAllowsMaxRemoteNodesPlusLocalFallback(t *testing.T) {
+	nodes := make([]ComputeNode, 0, maxComputeNodes)
+	for i := 0; i < maxComputeNodes; i++ {
+		nodes = append(nodes, ComputeNode{
+			Origin: fmt.Sprintf("https://192.0.2.%d:443", i+20),
+			Token:  "private-node-token",
+			Weight: 1,
+		})
+	}
+	normalized, err := normalizeComputeConfig(ComputeRoutingConfig{
+		Enabled:  true,
+		Strategy: localComputeStrategy,
+		Nodes:    nodes,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(normalized.Nodes) != maxComputeNodes+1 ||
+		normalized.Nodes[len(normalized.Nodes)-1].Origin != ComputeNodeLocal {
+		t.Fatalf("expected %d remote nodes plus the local fallback, got %+v", maxComputeNodes, normalized.Nodes)
 	}
 }
 
@@ -127,6 +210,13 @@ type computeTestServer struct {
 	proto.UnimplementedDocReaderServer
 }
 
+func (s computeTestServer) GetInfo(ctx context.Context, _ *proto.GetInfoRequest) (*proto.GetInfoResponse, error) {
+	if got := metadata.ValueFromIncomingContext(ctx, "authorization"); len(got) != 1 || got[0] != "Bearer compute-test-secret" {
+		return nil, status.Error(codes.Unauthenticated, "invalid credential")
+	}
+	return &proto.GetInfoResponse{Version: "fixture"}, nil
+}
+
 func (s computeTestServer) ListEngines(ctx context.Context, _ *proto.ListEnginesRequest) (*proto.ListEnginesResponse, error) {
 	if got := metadata.ValueFromIncomingContext(ctx, "authorization"); len(got) != 1 || got[0] != "Bearer compute-test-secret" {
 		return nil, status.Error(codes.Unauthenticated, "invalid credential")
@@ -186,5 +276,25 @@ func TestComputeRoutingPinnedTLSStreamsImagesAndDoesNotReplay(t *testing.T) {
 	req.FileContent = []byte("fail-after-send")
 	if result, err = r.Read(t.Context(), req); result != nil || status.Code(err) != codes.Unavailable {
 		t.Fatalf("read must fail without invoking the local backup, got result=%v error=%v", result, err)
+	}
+}
+
+func TestComputeRouterProbeReusesStoredNodeAuth(t *testing.T) {
+	r, err := NewComputeRouter(nil, filepath.Join(t.TempDir(), "routing.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const token = "private-node-token"
+	fingerprint := fmt.Sprintf("%064x", 1)
+	r.config = ComputeRoutingConfig{Enabled: true, Strategy: localComputeStrategy, Nodes: []ComputeNode{
+		{Origin: "https://192.0.2.10:443", Token: token, Fingerprint: fingerprint, Weight: 2},
+	}}
+	hydrated := r.hydrateStoredNodeAuth(ComputeNode{Origin: "https://192.0.2.10:443/", Weight: 1})
+	if hydrated.Token != token || hydrated.Fingerprint != fingerprint || hydrated.Weight != 1 {
+		t.Fatalf("expected stored auth by origin, got %+v", hydrated)
+	}
+	other := r.hydrateStoredNodeAuth(ComputeNode{Origin: "https://192.0.2.11:443", Weight: 1})
+	if other.Token != "" || other.Fingerprint != "" {
+		t.Fatalf("credentials leaked to another origin: %+v", other)
 	}
 }

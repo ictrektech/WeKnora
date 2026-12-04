@@ -414,7 +414,7 @@ func (r *ComputeRouter) PairNode(ctx context.Context, code string, revision uint
 	if err != nil {
 		return ComputeNodeInfo{}, err
 	}
-	index := len(cfg.Nodes)
+	index := -1
 	for i, existing := range cfg.Nodes {
 		if existing.Origin == node.Origin {
 			index = i
@@ -423,8 +423,17 @@ func (r *ComputeRouter) PairNode(ctx context.Context, code string, revision uint
 			break
 		}
 	}
-	if index >= maxComputeNodes {
-		return ComputeNodeInfo{}, fmt.Errorf("%w: routing group is full", ErrInvalidComputeRouting)
+	if index < 0 {
+		remoteCount := 0
+		for _, existing := range cfg.Nodes {
+			if existing.Origin != ComputeNodeLocal {
+				remoteCount++
+			}
+		}
+		if remoteCount >= maxComputeNodes {
+			return ComputeNodeInfo{}, fmt.Errorf("%w: routing group is full", ErrInvalidComputeRouting)
+		}
+		index = len(cfg.Nodes)
 	}
 	reader, err := newComputeReader(node)
 	if err != nil {

@@ -196,7 +196,13 @@ func normalizeComputeConfig(cfg ComputeRoutingConfig, tokens map[string]string) 
 	if cfg.Strategy != localComputeStrategy && cfg.Strategy != weightedComputeStrategy {
 		return cfg, fmt.Errorf("%w: strategy must be order or weight", ErrInvalidComputeRouting)
 	}
-	if len(cfg.Nodes) > maxComputeNodes || (cfg.Enabled && len(cfg.Nodes) == 0) {
+	remoteCount := 0
+	for _, node := range cfg.Nodes {
+		if node.Origin != ComputeNodeLocal {
+			remoteCount++
+		}
+	}
+	if remoteCount > maxComputeNodes || (cfg.Enabled && len(cfg.Nodes) == 0) {
 		return cfg, fmt.Errorf("%w: configure 1–%d nodes when enabled", ErrInvalidComputeRouting, maxComputeNodes)
 	}
 	normalized := make([]ComputeNode, 0, len(cfg.Nodes))
@@ -213,7 +219,38 @@ func normalizeComputeConfig(cfg ComputeRoutingConfig, tokens map[string]string) 
 		normalized = append(normalized, node)
 	}
 	cfg.Nodes = normalized
+	ensureLocalFallbackLast(&cfg)
 	return cfg, nil
+}
+
+// ensureLocalFallbackLast makes the local reader the final routing candidate
+// whenever remote routing is enabled. The UI never exposes the local reader as
+// a removable node, so configs written by older clients or accepted through
+// pairing always retain the same fallback behavior.
+func ensureLocalFallbackLast(cfg *ComputeRoutingConfig) {
+	if !cfg.Enabled {
+		return
+	}
+	remote := make([]ComputeNode, 0, len(cfg.Nodes))
+	var local ComputeNode
+	hasLocal := false
+	for _, node := range cfg.Nodes {
+		if node.Origin == ComputeNodeLocal {
+			if !hasLocal {
+				local = node
+				hasLocal = true
+			}
+			continue
+		}
+		remote = append(remote, node)
+	}
+	if len(remote) == 0 {
+		return
+	}
+	if !hasLocal {
+		local = ComputeNode{Origin: ComputeNodeLocal, Weight: 1}
+	}
+	cfg.Nodes = append(remote, local)
 }
 
 func normalizeComputeNode(node ComputeNode, tokens map[string]string) (ComputeNode, error) {
@@ -267,12 +304,8 @@ func normalizeComputeNode(node ComputeNode, tokens map[string]string) (ComputeNo
 }
 
 func (r *ComputeRouter) Probe(ctx context.Context, node ComputeNode) (ComputeNodeInfo, error) {
-	node.Weight = 1
-	tokens := make(map[string]string)
-	for _, existing := range r.snapshot().Nodes {
-		tokens[existing.Origin] = existing.Token
-	}
-	node, err := normalizeComputeNode(node, tokens)
+	node = r.hydrateStoredNodeAuth(node)
+	node, err := normalizeComputeNode(node, nil)
 	if err != nil {
 		return ComputeNodeInfo{}, err
 	}
@@ -320,6 +353,26 @@ func (r *ComputeRouter) Probe(ctx context.Context, node ComputeNode) (ComputeNod
 		Component: "docreader", Origin: node.Origin, Version: info.GetVersion(), Engines: engines,
 		Capabilities: capabilities, TextModels: textModels,
 	}, nil
+}
+
+// hydrateStoredNodeAuth lets a probe identify a saved node by origin while
+// keeping its credential and certificate pin server-side.
+func (r *ComputeRouter) hydrateStoredNodeAuth(node ComputeNode) ComputeNode {
+	node.Weight = 1
+	origin := NormalizeComputeOrigin(node.Origin)
+	for _, existing := range r.snapshot().Nodes {
+		if existing.Origin != origin {
+			continue
+		}
+		if node.Token == "" {
+			node.Token = existing.Token
+		}
+		if node.Fingerprint == "" {
+			node.Fingerprint = existing.Fingerprint
+		}
+		break
+	}
+	return node
 }
 
 func (r *ComputeRouter) updateNodeTextModels(origin string, models []ComputeTextModelInfo) {

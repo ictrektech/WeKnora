@@ -9,9 +9,11 @@
     description, and an icon tabbar with the user search alongside it.
     The settings modal supplies the outer width and padding.
 
-    UI principle: every control auto-persists, no Save button. The
-    commit signal differs by control type so the user isn't surprised
-    by writes while they're still composing:
+    UI principle: settings rows auto-persist, no Save button. The
+    compute-node tab is the explicit exception: its connection policy
+    and sharing capabilities are multi-field drafts saved together.
+    For auto-persisted rows the commit signal differs by control type
+    so the user isn't surprised by writes while still composing:
 
       - Switch / Select (single-pick)         → @change. Selecting an
                                                  option IS the commit
@@ -35,7 +37,8 @@
       </div>
       <div class="section-description">
         <p>{{ activeSectionDescription }}</p>
-        <t-popup placement="bottom-start" trigger="hover" :overlay-inner-style="{ maxWidth: '420px' }">
+        <t-popup v-if="activeSettingsSection !== 'docreader'" placement="bottom-start" trigger="hover"
+          :overlay-inner-style="{ maxWidth: '420px' }">
           <button type="button" class="hint-trigger" :aria-label="t('system.globalSettings.priorityHint.disclosure')">
             <t-icon name="info-circle" size="16px" />
           </button>
@@ -85,7 +88,7 @@
         v-show="activeSettingsSection === 'users'" :active="activeSettingsSection === 'users'"
         @announced="saveAnnouncement = $event" />
 
-      <DocReaderRouting v-if="activeSettingsSection === 'docreader'" id="system-settings-docreader"
+      <DocReaderRouting v-if="docreaderVisited" v-show="activeSettingsSection === 'docreader'" id="system-settings-docreader"
         role="tabpanel" aria-labelledby="system-settings-tab-docreader" />
       <section id="system-settings-values" v-show="activeSettingsSection !== 'users' && activeSettingsSection !== 'docreader'" role="tabpanel"
         class="settings-section-panel" :aria-labelledby="`system-settings-tab-${activeSettingsSection}`">
@@ -413,6 +416,7 @@ const SETTINGS_SECTION_KEYS: Record<Exclude<SettingsSection, 'other' | 'users' |
 }
 
 const activeSettingsSection = ref<SettingsSection>('access')
+const docreaderVisited = ref(false)
 const knownSettingKeys = new Set(Object.values(SETTINGS_SECTION_KEYS).flat())
 const settingsByKey = computed<Map<string, SystemSettingItem>>(() => new Map(settings.value.map((item) => [item.key, item])))
 const unknownSettings = computed(() => settings.value.filter((item) => !knownSettingKeys.has(item.key)))
@@ -443,10 +447,12 @@ function applyRoutePanel() {
   const panel = panelFromQuery()
   if (!panel || panel === activeSettingsSection.value) return
   if (panel === 'other' && !hasUnknownSettings.value) return
+  if (panel === 'docreader') docreaderVisited.value = true
   activeSettingsSection.value = panel
 }
 
 function showPanel(key: SettingsSection) {
+  if (key === 'docreader') docreaderVisited.value = true
   activeSettingsSection.value = key
   if (route.path !== '/platform/settings' || route.query.section !== 'system-global') return
   if (route.query.panel === key) return

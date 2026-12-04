@@ -1,150 +1,292 @@
 <template>
   <div class="routing-panel">
     <t-loading v-if="loading" />
-    <p v-else-if="!config" role="status">{{ loadError || t('system.docReaderRouting.unavailable') }}</p>
-    <template v-else>
-      <section v-if="sharing" class="sharing-section">
-        <h3>{{ t('system.docReaderRouting.shareTitle') }}</h3>
-        <p>{{ t('system.docReaderRouting.shareDescription') }}</p>
-        <div class="routing-controls">
-          <label>
-            <input type="checkbox" :checked="sharing.enabled" :disabled="busy" @change="setSharing(!sharing.enabled)" />
-            {{ t('system.docReaderRouting.shareEnabled') }}
-          </label>
-          <span>{{ t('system.docReaderRouting.pairedCount', { count: sharing.paired_nodes }) }}</span>
-          <t-button variant="outline" :loading="issuing" :disabled="busy || !sharing.enabled"
-            @click="issueCode">{{ t('system.docReaderRouting.generateCode') }}</t-button>
-          <t-popconfirm v-if="sharing.paired_nodes" :content="t('system.docReaderRouting.revokeConfirm')" @confirm="revokeAll">
-            <t-button variant="text" :disabled="busy">{{ t('system.docReaderRouting.revoke') }}</t-button>
-          </t-popconfirm>
+    <t-alert v-else-if="loadError" theme="error" :message="loadError">
+      <template #operation>
+        <t-button size="small" variant="outline" @click="load">{{ t('common.retry') }}</t-button>
+      </template>
+    </t-alert>
+    <template v-else-if="config">
+      <t-radio-group v-if="sharing" :value="activeSection" class="section-switch" theme="button"
+        variant="outline" @change="onSectionChange">
+        <t-radio-button value="use">{{ t('system.docReaderRouting.useTitle') }}</t-radio-button>
+        <t-radio-button value="share">{{ t('system.docReaderRouting.shareTitle') }}</t-radio-button>
+      </t-radio-group>
+
+      <section v-if="activeSection === 'use'" class="section-panel">
+        <t-alert v-if="actionError" theme="error" :message="actionError" />
+
+        <div v-if="!remoteNodes.length" class="empty-state">
+          <template v-if="dirty">
+            <h4>{{ t('common.unsavedChanges.title') }}</h4>
+            <p>{{ t('system.docReaderRouting.saveBeforePair') }}</p>
+          </template>
+          <template v-else>
+            <h4>{{ t('system.docReaderRouting.emptyTitle') }}</h4>
+            <p>{{ t('system.docReaderRouting.firstNodeHint') }}</p>
+            <form class="pair-form" @submit.prevent="pair">
+              <label class="pair-field">
+                <span>{{ t('system.docReaderRouting.pairCode') }}</span>
+                <t-textarea v-model="pairingCode" :autosize="{ minRows: 2, maxRows: 4 }" :maxlength="4096"
+                  :disabled="busy" spellcheck="false" />
+              </label>
+              <t-button type="submit" variant="outline" :loading="pairing"
+                :disabled="busy || !pairingCode.trim()">
+                {{ t('system.docReaderRouting.pairNode') }}
+              </t-button>
+            </form>
+          </template>
         </div>
-        <div v-if="issued" class="issued-code">
-          <label>
-            {{ t('system.docReaderRouting.validUntil', { time: new Date(issued.expires_at).toLocaleTimeString() }) }}
-            <textarea :value="issued.code" rows="2" readonly spellcheck="false" />
-          </label>
-          <t-button variant="outline" :disabled="busy" @click="copyCode">{{ t('system.docReaderRouting.copyCode') }}</t-button>
-        </div>
-        <div v-if="sharing.document_processing !== undefined" class="routing-controls">
-          <label>
-            {{ t('system.docReaderRouting.documentVisionModel') }}
-            <select v-model="visionModelId" :disabled="busy || loadingVisionModels || !visionModels.length">
-              <option value="" disabled>{{ t('system.docReaderRouting.selectVisionModel') }}</option>
-              <option v-if="configuredVisionModelMissing" :value="sharing.document_model_id" disabled>
-                {{ sharing.document_model_id }}
-              </option>
-              <option v-for="model in visionModels" :key="model.id" :value="model.id">
-                {{ model.display_name || model.name }}
-              </option>
-            </select>
-          </label>
-          <t-button variant="outline" :disabled="busy || !sharing.enabled || !canSaveVisionModel"
-            @click="enableDocumentProcessing">
-            {{ t(sharing.document_processing ? 'system.docReaderRouting.saveVisionModel' : 'system.docReaderRouting.shareDocumentProcessing') }}
-          </t-button>
-          <t-button v-if="sharing.document_processing" variant="text" :disabled="busy"
-            @click="updateSharing({ document_processing: false })">
-            {{ t('system.docReaderRouting.stopDocumentProcessing') }}
-          </t-button>
-          <span v-if="visionModelFeedback" role="status">{{ visionModelFeedback }}</span>
-        </div>
-        <div v-if="sharing.text_inference !== undefined" class="text-sharing-block">
-          <div class="text-sharing-header">
-            <strong>{{ t('system.docReaderRouting.textInferenceTitle') }}</strong>
-            <span class="text-sharing-desc">{{ t('system.docReaderRouting.textInferenceDescription') }}</span>
+
+        <template v-else>
+          <div class="policy-row">
+            <div class="policy-copy">
+              <div class="policy-title">
+                <strong>{{ t('system.docReaderRouting.strategy') }}</strong>
+                <t-tag size="small" variant="light">
+                  {{ t('system.docReaderRouting.pairedCount', { count: remoteNodes.length }) }}
+                </t-tag>
+                <t-button variant="text" size="small" :loading="probing" :aria-label="t('common.refresh')"
+                  @click="probeRemoteNodes">
+                  <t-icon v-if="!probing" name="refresh" />
+                </t-button>
+              </div>
+              <p>{{ policyHint }}</p>
+            </div>
+            <t-radio-group :value="routeMode" :disabled="busy" theme="button" variant="outline"
+              @change="onRouteModeChange">
+              <t-radio-button value="order">{{ t('system.docReaderRouting.order') }}</t-radio-button>
+              <t-radio-button value="weight">{{ t('system.docReaderRouting.weighted') }}</t-radio-button>
+              <t-radio-button value="local">{{ t('system.docReaderRouting.localOnly') }}</t-radio-button>
+            </t-radio-group>
           </div>
-          <div v-if="chatModels.length" class="text-model-list">
-            <label v-for="model in chatModels" :key="model.id" class="text-model-checkbox">
-              <input
-                type="checkbox"
-                :value="model.id || ''"
-                :checked="selectedTextModelIds.includes(model.id || '')"
-                :disabled="busy || loadingChatModels"
-                @change="toggleTextModel(model.id || '', ($event.target as HTMLInputElement).checked)"
-              />
-              <span>{{ model.display_name || model.name }}</span>
+
+          <ul class="node-list">
+            <li v-for="node in remoteNodes" :key="node.origin" class="node-item"
+              :class="{ 'is-offline': statusOf(node.origin) === 'offline' }">
+              <span class="node-dot" :class="`is-${statusOf(node.origin)}`" />
+              <div class="node-main">
+                <div class="node-title">
+                  <span class="node-address" :title="node.origin">{{ nodeLabel(node) }}</span>
+                  <t-tag size="small" variant="light" :theme="statusTheme(node.origin)">
+                    {{ statusLabel(node.origin) }}
+                  </t-tag>
+                </div>
+                <div class="node-caps">
+                  <span class="cap-tag">{{ t('system.docReaderRouting.documentParsing') }}</span>
+                  <span v-if="nodeSupportsImage(node)" class="cap-tag">
+                    {{ t('system.docReaderRouting.useDocumentProcessing') }}
+                  </span>
+                  <span v-if="nodeTextModels(node).length" class="cap-tag">
+                    {{ t('system.docReaderRouting.textInferenceTitle') }}
+                  </span>
+                </div>
+              </div>
+              <t-popconfirm :content="t('system.docReaderRouting.removeConfirm')" @confirm="removeNode(node)">
+                <t-button variant="text" theme="danger" size="small" :disabled="busy">
+                  {{ t('system.docReaderRouting.remove') }}
+                </t-button>
+              </t-popconfirm>
+            </li>
+          </ul>
+
+          <form v-if="pairingOpen" class="pair-form pair-form--inline" @submit.prevent="pair">
+            <label class="pair-field">
+              <span>{{ t('system.docReaderRouting.pairCode') }}</span>
+              <t-textarea v-model="pairingCode" :autosize="{ minRows: 2, maxRows: 4 }" :maxlength="4096"
+                :disabled="busy" spellcheck="false" />
             </label>
+            <div class="pair-actions">
+              <t-button type="submit" variant="outline" :loading="pairing"
+                :disabled="busy || !pairingCode.trim()">
+                {{ t('system.docReaderRouting.pairNode') }}
+              </t-button>
+              <t-button variant="text" :disabled="busy" @click="pairingOpen = false">
+                {{ t('common.cancel') }}
+              </t-button>
+            </div>
+          </form>
+          <t-button v-else variant="text" :disabled="busy || dirty || remoteNodes.length >= maxRemoteNodes"
+            :title="dirty ? t('system.docReaderRouting.saveBeforePair') : ''" @click="openPairing">
+            <template #icon><t-icon name="add" /></template>
+            {{ t('system.docReaderRouting.addNode') }}
+          </t-button>
+
+          <div v-if="routeMode !== 'local'" class="advanced-block">
+            <button type="button" class="advanced-toggle" :aria-expanded="advancedOpen"
+              @click="advancedOpen = !advancedOpen">
+              <t-icon :name="advancedOpen ? 'chevron-down' : 'chevron-right'" />
+              {{ t('system.docReaderRouting.advanced') }}
+            </button>
+
+            <div v-if="advancedOpen" class="advanced-body">
+              <section v-if="routeMode === 'order'" class="advanced-section">
+                <h4>{{ t('system.docReaderRouting.orderTitle') }}</h4>
+                <ol class="order-list">
+                  <li v-for="(node, index) in remoteNodes" :key="node.origin" class="order-row">
+                    <span class="order-label">{{ nodeLabel(node) }}</span>
+                    <t-button size="small" variant="text" :disabled="busy || index === 0"
+                      @click="moveNode(node, -1)">
+                      {{ t('system.docReaderRouting.up') }}
+                    </t-button>
+                    <t-button size="small" variant="text" :disabled="busy || index === remoteNodes.length - 1"
+                      @click="moveNode(node, 1)">
+                      {{ t('system.docReaderRouting.down') }}
+                    </t-button>
+                  </li>
+                </ol>
+              </section>
+
+              <section v-if="routeMode === 'weight'" class="advanced-section">
+                <h4>{{ t('system.docReaderRouting.weight') }}</h4>
+                <div v-for="node in remoteNodes" :key="node.origin" class="weight-row">
+                  <span class="order-label">{{ nodeLabel(node) }}</span>
+                  <t-input-number v-model="node.weight" :min="1" :max="100" :disabled="busy" theme="normal" />
+                </div>
+                <div v-if="localNode" class="weight-row">
+                  <span class="order-label">{{ t('system.docReaderRouting.local') }}</span>
+                  <t-input-number v-model="localNode.weight" :min="1" :max="100" :disabled="busy" theme="normal" />
+                </div>
+              </section>
+
+              <section v-if="imageNodes.length" class="advanced-section">
+                <div v-for="node in imageNodes" :key="node.origin" class="capability-row">
+                  <span class="order-label">{{ nodeLabel(node) }}</span>
+                  <t-checkbox v-model="node.document_processing" :disabled="busy">
+                    {{ t('system.docReaderRouting.useDocumentProcessing') }}
+                  </t-checkbox>
+                </div>
+              </section>
+
+              <section v-if="textModelNodes.length" class="advanced-section">
+                <h4>{{ t('system.docReaderRouting.authorizedTextModels') }}</h4>
+                <div v-for="node in textModelNodes" :key="node.origin" class="model-row">
+                  <span class="model-node">{{ nodeLabel(node) }}</span>
+                  <div class="model-pills">
+                    <span v-for="model in nodeTextModels(node)" :key="model.id" class="model-pill">
+                      {{ model.display_name || model.name || model.id }}
+                    </span>
+                  </div>
+                </div>
+              </section>
+            </div>
           </div>
-          <div class="routing-controls">
-            <t-button variant="outline" :disabled="busy || !sharing.enabled || !canSaveTextModels"
-              @click="enableTextInference">
-              {{ t(sharing.text_inference ? 'system.docReaderRouting.saveTextModels' : 'system.docReaderRouting.shareTextInference') }}
-            </t-button>
-            <t-button v-if="sharing.text_inference" variant="text" :disabled="busy"
-              @click="updateSharing({ text_inference: false })">
-              {{ t('system.docReaderRouting.stopTextInference') }}
-            </t-button>
-            <span v-if="textModelFeedback" role="status">{{ textModelFeedback }}</span>
-          </div>
+        </template>
+
+        <div v-if="dirty" class="save-bar">
+          <span class="dirty-hint">{{ t('common.unsavedChanges.title') }}</span>
+          <t-button variant="text" :disabled="busy" @click="discardRouting">
+            {{ t('common.unsavedChanges.discard') }}
+          </t-button>
+          <t-button :loading="saving" :disabled="busy" @click="saveRouting">
+            {{ t('system.docReaderRouting.save') }}
+          </t-button>
         </div>
       </section>
-      <h3>{{ t('system.docReaderRouting.useTitle') }}</h3>
-      <p v-if="!saved?.nodes.length">{{ t('system.docReaderRouting.firstNodeHint') }}</p>
-      <form class="node-form" @submit.prevent="pair">
-        <label>
-          {{ t('system.docReaderRouting.pairCode') }}
-          <textarea v-model.trim="pairingCode" rows="2" maxlength="4096" required spellcheck="false" :disabled="busy" />
-        </label>
-        <t-button type="submit" variant="outline" :loading="pairing" :disabled="busy || !pairingCode">
-          {{ t('system.docReaderRouting.pairNode') }}
-        </t-button>
-      </form>
-      <div v-if="config.nodes.length" class="routing-controls">
-        <label>
-          <input v-model="config.enabled" type="checkbox" :disabled="busy || !config.nodes.length" />
-          {{ t('system.docReaderRouting.enabled') }}
-        </label>
-        <label>
-          {{ t('system.docReaderRouting.strategy') }}
-          <select v-model="config.strategy" :disabled="busy || !config.nodes.length">
-            <option value="order">{{ t('system.docReaderRouting.order') }}</option>
-            <option value="weight">{{ t('system.docReaderRouting.weighted') }}</option>
-          </select>
-        </label>
-      </div>
-      <ol v-if="config.nodes.length" class="node-list">
-        <li v-for="(node, index) in config.nodes" :key="node.origin">
-          <span class="node-address">{{ node.origin === 'local' ? t('system.docReaderRouting.local') : node.origin }}</span>
-          <label v-if="node.origin !== 'local' && (documentProcessingNodes[node.origin] || node.document_processing)">
-            <input v-model="node.document_processing" type="checkbox" :disabled="busy" />
-            {{ t('system.docReaderRouting.useDocumentProcessing') }}
-          </label>
-          <label v-if="config.strategy === 'weight'">
-            {{ t('system.docReaderRouting.weight') }}
-            <input v-model.number="node.weight" type="number" min="1" max="100" step="1" :disabled="busy" />
-          </label>
-          <div class="node-actions">
-            <t-button v-if="node.origin !== 'local'" size="small" variant="text" :disabled="busy"
-              @click="checkNode(node)">{{ t('system.docReaderRouting.check') }}</t-button>
-            <t-button size="small" variant="text" :disabled="busy || index === 0"
-              @click="move(index, -1)">{{ t('system.docReaderRouting.up') }}</t-button>
-            <t-button size="small" variant="text" :disabled="busy || index === config.nodes.length - 1"
-              @click="move(index, 1)">{{ t('system.docReaderRouting.down') }}</t-button>
-            <t-button size="small" variant="text" :disabled="busy"
-              @click="removeNode(index)">{{ t('system.docReaderRouting.remove') }}</t-button>
-          </div>
-          <div v-if="node.origin !== 'local' && node.text_models?.length" class="node-text-models">
-            <span class="node-text-models-label">{{ t('system.docReaderRouting.authorizedTextModels') }}:</span>
-            <span v-for="m in node.text_models" :key="m.id" class="node-model-pill">
-              {{ m.display_name || m.name || m.id }}
-            </span>
-          </div>
-        </li>
-      </ol>
-      <t-button v-if="config.nodes.length || saved?.nodes.length" variant="outline" :disabled="busy || config.nodes.length >= 16 || config.nodes.some(node => node.origin === 'local')"
-        @click="config.nodes.push({ origin: 'local', weight: 1 })">{{ t('system.docReaderRouting.addLocal') }}</t-button>
 
-      <div v-if="config.nodes.length || saved?.nodes.length" class="routing-controls">
-        <t-button :loading="saving" :disabled="busy || !dirty" @click="save">{{ t('system.docReaderRouting.save') }}</t-button>
-      </div>
-      <p v-if="feedback" role="status">{{ feedback }}</p>
+      <section v-else-if="activeSection === 'share' && sharing && sharingDraft" class="section-panel">
+        <p class="section-lead">{{ t('system.docReaderRouting.shareDescription') }}</p>
+
+        <t-alert v-if="actionError" theme="error" :message="actionError" />
+
+        <div class="setting-row">
+          <div class="setting-copy">
+            <strong>{{ t('system.docReaderRouting.shareEnabled') }}</strong>
+          </div>
+          <t-switch v-model="sharingDraft.enabled" :disabled="busy" />
+        </div>
+
+        <template v-if="sharingDraft.enabled">
+          <section class="capability-block">
+            <h4>{{ t('system.docReaderRouting.optionalCapabilities') }}</h4>
+            <p v-if="loadingVisionModels || loadingChatModels" class="muted">
+              {{ t('system.globalSettings.loading') }}
+            </p>
+            <div class="capability-setting">
+              <div class="setting-copy">
+                <strong>{{ t('system.docReaderRouting.useDocumentProcessing') }}</strong>
+                <p>{{ t('system.docReaderRouting.imageRecognitionHelp') }}</p>
+              </div>
+              <div class="capability-control">
+                <t-switch v-model="sharingDraft.document_processing"
+                  :disabled="busy || !visionModels.length" @change="onDocumentProcessingChange" />
+                <t-select v-model="sharingDraft.document_model_id" :options="visionModelOptions"
+                  :placeholder="t('system.docReaderRouting.selectVisionModel')"
+                  :disabled="busy || !sharingDraft.document_processing" class="model-select" />
+                <p v-if="sharingDraft.document_processing && !selectedVisionModelValid" class="muted">
+                  {{ visionModels.length ? t('system.docReaderRouting.selectVisionModel') : t('system.docReaderRouting.noVisionModels') }}
+                </p>
+              </div>
+            </div>
+            <div class="capability-setting">
+              <div class="setting-copy">
+                <strong>{{ t('system.docReaderRouting.textInferenceTitle') }}</strong>
+                <p>{{ t('system.docReaderRouting.textInferenceDescription') }}</p>
+              </div>
+              <div class="capability-control">
+                <t-switch v-model="sharingDraft.text_inference" :disabled="busy || !chatModels.length"
+                  @change="onTextInferenceChange" />
+                <t-checkbox-group v-if="chatModels.length" v-model="sharingDraft.text_model_ids"
+                  :options="chatModelOptions" :disabled="busy || !sharingDraft.text_inference"
+                  class="text-model-group" />
+                <p v-else class="muted">{{ t('system.docReaderRouting.noTextModels') }}</p>
+                <p v-if="sharingDraft.text_inference && !validTextModelIDs.length" class="muted">
+                  {{ t('system.docReaderRouting.selectTextModel') }}
+                </p>
+              </div>
+            </div>
+          </section>
+        </template>
+        <p v-else class="muted">{{ t('system.docReaderRouting.shareCapabilitiesHint') }}</p>
+        <p v-if="!sharingDraft.enabled" class="muted">{{ t('system.docReaderRouting.sharePausedHint') }}</p>
+
+        <section class="access-code-block">
+          <div class="access-code-head">
+            <div>
+              <h4>{{ t('system.docReaderRouting.accessCode') }}</h4>
+              <p class="muted">{{ t('system.docReaderRouting.pairedCount', { count: sharing.paired_nodes }) }}</p>
+            </div>
+            <div class="access-code-actions">
+              <t-button variant="outline" :loading="issuing" :disabled="!canIssueCode" @click="issueCode">
+                {{ t('system.docReaderRouting.generateCode') }}
+              </t-button>
+              <t-popconfirm v-if="sharing.paired_nodes" :content="t('system.docReaderRouting.revokeConfirm')"
+                @confirm="revokeAll">
+                <t-button variant="text" theme="danger" :disabled="busy || sharingDirty">
+                  {{ t('system.docReaderRouting.revoke') }}
+                </t-button>
+              </t-popconfirm>
+            </div>
+          </div>
+          <p v-if="sharingDirty" class="muted">{{ t('system.docReaderRouting.codeNeedsSave') }}</p>
+          <div v-if="issued" class="issued-code">
+            <p>{{ t('system.docReaderRouting.validUntil', { time: new Date(issued.expires_at).toLocaleTimeString() }) }}</p>
+            <t-textarea :value="issued.code" readonly :autosize="{ minRows: 2, maxRows: 4 }" spellcheck="false" />
+            <t-button variant="outline" :disabled="busy" @click="copyCode">
+              {{ t('system.docReaderRouting.copyCode') }}
+            </t-button>
+          </div>
+        </section>
+
+        <div v-if="sharingDirty" class="save-bar">
+          <span class="dirty-hint">{{ t('common.unsavedChanges.title') }}</span>
+          <t-button variant="text" :disabled="busy" @click="discardSharing">
+            {{ t('common.unsavedChanges.discard') }}
+          </t-button>
+          <t-button :loading="savingSharing" :disabled="busy || !canSaveSharing" @click="saveSharing">
+            {{ t('system.docReaderRouting.saveSharing') }}
+          </t-button>
+        </div>
+      </section>
     </template>
+    <p v-else>{{ t('system.docReaderRouting.unavailable') }}</p>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { MessagePlugin } from 'tdesign-vue-next'
 import { get, post, put } from '@/utils/request'
 import { listModels, type ModelConfig } from '@/api/model'
 
@@ -155,9 +297,10 @@ interface TextModelInfo {
   context_window?: number
 }
 
-interface Node {
+interface ComputeNodeConfig {
   origin: string
   weight: number
+  fingerprint?: string
   document_processing?: boolean
   text_models?: TextModelInfo[]
 }
@@ -166,7 +309,7 @@ interface RoutingConfig {
   revision: number
   enabled: boolean
   strategy: 'order' | 'weight'
-  nodes: Node[]
+  nodes: ComputeNodeConfig[]
 }
 
 interface ProbeResult {
@@ -186,6 +329,14 @@ interface Sharing {
   text_model_ids?: string[]
 }
 
+interface SharingDraft {
+  enabled: boolean
+  document_processing: boolean
+  document_model_id: string
+  text_inference: boolean
+  text_model_ids: string[]
+}
+
 type SharingUpdate = {
   enabled?: boolean
   revoke?: boolean
@@ -200,53 +351,141 @@ interface PairingCode {
   expires_at: string
 }
 
+type RouteMode = 'order' | 'weight' | 'local'
+type NodeStatus = 'checking' | 'online' | 'offline'
+
+const maxRemoteNodes = 16
 const sharingEndpoint = '/api/v1/system/admin/docreader-sharing'
 const endpoint = '/api/v1/system/admin/docreader-routing'
 const { t } = useI18n()
-const config = ref<RoutingConfig>()
-const loading = ref(false)
-const saving = ref(false)
-const probing = ref(false)
-const pairing = ref(false)
-const issuing = ref(false)
-const updatingShare = ref(false)
-const busy = computed(() => loading.value || saving.value || probing.value || pairing.value || issuing.value || updatingShare.value)
-const loadError = ref('')
-const feedback = ref('')
-const sharing = ref<Sharing>()
-const visionModels = ref<ModelConfig[]>([])
-const visionModelId = ref('')
-const loadingVisionModels = ref(false)
-const visionModelFeedback = ref('')
-const chatModels = ref<ModelConfig[]>([])
-const selectedTextModelIds = ref<string[]>([])
-const loadingChatModels = ref(false)
-const textModelFeedback = ref('')
-const configuredVisionModelMissing = computed(() => Boolean(sharing.value?.document_model_id)
-  && !visionModels.value.some(model => model.id === sharing.value?.document_model_id))
-const canSaveVisionModel = computed(() => visionModels.value.some(model => model.id === visionModelId.value)
-  && (!sharing.value?.document_processing || sharing.value?.document_model_id !== visionModelId.value))
-const canSaveTextModels = computed(() => {
-  const validSelected = selectedTextModelIds.value.filter(id => chatModels.value.some(m => m.id === id))
-  if (!validSelected.length) return false
-  if (!sharing.value?.text_inference) return true
-  const current = [...(sharing.value?.text_model_ids || [])].sort()
-  const next = [...validSelected].sort()
-  return JSON.stringify(current) !== JSON.stringify(next)
-})
-const issued = ref<PairingCode>()
-const pairingCode = ref('')
-const saved = ref<RoutingConfig>()
-const documentProcessingNodes = ref<Record<string, boolean>>({})
-const dirty = computed(() => JSON.stringify(config.value) !== JSON.stringify(saved.value))
 
-function setConfig(value?: RoutingConfig) {
-  config.value = value
-  saved.value = value && JSON.parse(JSON.stringify(value))
+const config = ref<RoutingConfig>()
+const saved = ref<RoutingConfig>()
+const loading = ref(false)
+const probing = ref(false)
+const saving = ref(false)
+const pairing = ref(false)
+const savingSharing = ref(false)
+const issuing = ref(false)
+const revoking = ref(false)
+const loadingVisionModels = ref(false)
+const loadingChatModels = ref(false)
+const busy = computed(() => loading.value || saving.value || pairing.value || savingSharing.value ||
+  issuing.value || revoking.value || loadingVisionModels.value || loadingChatModels.value)
+const loadError = ref('')
+const actionError = ref('')
+const activeSection = ref<'use' | 'share'>('use')
+const pairingCode = ref('')
+const pairingOpen = ref(false)
+const advancedOpen = ref(false)
+const nodeStatus = ref<Record<string, NodeStatus>>({})
+const probeInfo = ref<Record<string, ProbeResult>>({})
+const sharing = ref<Sharing>()
+const sharingDraft = ref<SharingDraft>()
+const sharingSaved = ref<SharingDraft>()
+const visionModels = ref<ModelConfig[]>([])
+const chatModels = ref<ModelConfig[]>([])
+const issued = ref<PairingCode>()
+
+const remoteNodes = computed(() => config.value?.nodes.filter(node => node.origin !== 'local') ?? [])
+const localNode = computed(() => config.value?.nodes.find(node => node.origin === 'local'))
+const routeMode = computed<RouteMode>(() => {
+  if (!config.value?.enabled) return 'local'
+  return config.value.strategy === 'weight' ? 'weight' : 'order'
+})
+const policyHint = computed(() => {
+  if (routeMode.value === 'weight') return t('system.docReaderRouting.weightedHint')
+  if (routeMode.value === 'local') return t('system.docReaderRouting.localOnlyHint')
+  return t('system.docReaderRouting.orderHint')
+})
+const imageNodes = computed(() => remoteNodes.value.filter(nodeSupportsImage))
+const textModelNodes = computed(() => remoteNodes.value.filter(node => nodeTextModels(node).length > 0))
+const dirty = computed(() => Boolean(config.value && saved.value &&
+  JSON.stringify(config.value) !== JSON.stringify(saved.value)))
+const sharingDirty = computed(() => Boolean(sharingDraft.value && sharingSaved.value &&
+  JSON.stringify(sharingDraft.value) !== JSON.stringify(sharingSaved.value)))
+const selectedVisionModelValid = computed(() => Boolean(sharingDraft.value?.document_model_id &&
+  visionModels.value.some(model => model.id === sharingDraft.value?.document_model_id)))
+const validTextModelIDs = computed(() => (sharingDraft.value?.text_model_ids ?? [])
+  .filter(id => chatModels.value.some(model => model.id === id)))
+const canSaveSharing = computed(() => {
+  const draft = sharingDraft.value
+  if (!draft) return false
+  if (!draft.enabled) return true
+  if (draft.document_processing && !selectedVisionModelValid.value) return false
+  if (draft.text_inference && !validTextModelIDs.value.length) return false
+  return true
+})
+const canIssueCode = computed(() => Boolean(sharing.value?.enabled && !sharingDirty.value && !busy.value))
+const visionModelOptions = computed(() => {
+  const options: Array<{ label: string; value: string; disabled?: boolean }> = visionModels.value
+    .filter(model => model.id)
+    .map(model => ({ label: model.display_name || model.name, value: model.id as string }))
+  const selected = sharingDraft.value?.document_model_id
+  if (selected && !options.some(option => option.value === selected)) {
+    options.unshift({ label: selected, value: selected, disabled: true })
+  }
+  return options
+})
+const chatModelOptions = computed(() => {
+  const options = chatModels.value
+    .filter(model => model.id)
+    .map(model => ({ label: model.display_name || model.name, value: model.id as string }))
+  for (const id of sharingDraft.value?.text_model_ids ?? []) {
+    if (!options.some(option => option.value === id)) options.push({ label: id, value: id })
+  }
+  return options
+})
+
+function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T
+}
+
+function normalizeRoutingConfig(value: RoutingConfig): RoutingConfig {
+  const next = clone(value)
+  const remotes = next.nodes.filter(node => node.origin !== 'local')
+  if (!remotes.length) {
+    next.nodes = []
+    next.enabled = false
+    return next
+  }
+  const local = next.nodes.find(node => node.origin === 'local') ?? { origin: 'local', weight: 1 }
+  next.nodes = [...remotes, local]
+  return next
+}
+
+function setRoutingConfig(value?: RoutingConfig) {
+  const next = value ? normalizeRoutingConfig(value) : undefined
+  config.value = next
+  saved.value = next ? clone(next) : undefined
+}
+
+function toSharingDraft(value: Sharing): SharingDraft {
+  return {
+    enabled: value.enabled,
+    document_processing: Boolean(value.document_processing),
+    document_model_id: value.document_model_id || '',
+    text_inference: Boolean(value.text_inference),
+    text_model_ids: [...(value.text_model_ids || [])],
+  }
+}
+
+function setSharing(value?: Sharing) {
+  sharing.value = value
+  if (!value) {
+    sharingDraft.value = undefined
+    sharingSaved.value = undefined
+    return
+  }
+  const draft = toSharingDraft(value)
+  sharingDraft.value = clone(draft)
+  sharingSaved.value = clone(draft)
 }
 
 function describeError(error: unknown) {
-  if (error && typeof error === 'object' && 'message' in error && typeof error.message === 'string') return error.message
+  if (error && typeof error === 'object' && 'message' in error && typeof error.message === 'string') {
+    return error.message
+  }
   return t('system.docReaderRouting.error')
 }
 
@@ -257,24 +496,130 @@ function describeRoutingError(error: unknown) {
   return describeError(error)
 }
 
+function onSectionChange(value: string | number | boolean) {
+  if (value !== 'use' && value !== 'share') return
+  if (value === 'share' && !sharing.value) return
+  activeSection.value = value
+  actionError.value = ''
+}
+
+function nodeLabel(node: ComputeNodeConfig) {
+  try {
+    return new URL(node.origin).host
+  } catch {
+    return node.origin
+  }
+}
+
+function statusOf(origin: string): NodeStatus {
+  return nodeStatus.value[origin] || 'checking'
+}
+
+function statusLabel(origin: string) {
+  const status = statusOf(origin)
+  if (status === 'online') return t('system.docReaderRouting.statusOnline')
+  if (status === 'offline') return t('system.docReaderRouting.statusOffline')
+  return t('system.docReaderRouting.statusChecking')
+}
+
+function statusTheme(origin: string) {
+  const status = statusOf(origin)
+  if (status === 'online') return 'success'
+  if (status === 'offline') return 'danger'
+  return 'default'
+}
+
+function nodeSupportsImage(node: ComputeNodeConfig) {
+  const capabilities = probeInfo.value[node.origin]?.capabilities
+  if (capabilities) {
+    return capabilities.includes('document_processing') || Boolean(node.document_processing)
+  }
+  return Boolean(node.document_processing)
+}
+
+function nodeTextModels(node: ComputeNodeConfig) {
+  return probeInfo.value[node.origin]?.text_models ?? node.text_models ?? []
+}
+
+function ensureLocalNode(value: RoutingConfig) {
+  const remotes = value.nodes.filter(node => node.origin !== 'local')
+  if (!remotes.length) {
+    value.nodes = []
+    value.enabled = false
+    return
+  }
+  const local = value.nodes.find(node => node.origin === 'local') ?? { origin: 'local', weight: 1 }
+  value.nodes = [...remotes, local]
+}
+
+function onRouteModeChange(value: string | number | boolean) {
+  if (!config.value || (value !== 'order' && value !== 'weight' && value !== 'local')) return
+  if (value === 'local') {
+    config.value.enabled = false
+    return
+  }
+  ensureLocalNode(config.value)
+  config.value.enabled = true
+  config.value.strategy = value
+}
+
+async function probeRemoteNodes() {
+  if (probing.value) return
+  const nodes = remoteNodes.value.slice()
+  if (!nodes.length) return
+  probing.value = true
+  const checking = { ...nodeStatus.value }
+  for (const node of nodes) checking[node.origin] = 'checking'
+  nodeStatus.value = checking
+  try {
+    await Promise.allSettled(nodes.map(async (node) => {
+      try {
+        const info = await post<ProbeResult>(`${endpoint}/probe`, {
+          origin: node.origin,
+          weight: node.weight,
+          fingerprint: node.fingerprint,
+        })
+        probeInfo.value = { ...probeInfo.value, [node.origin]: info }
+        nodeStatus.value = { ...nodeStatus.value, [node.origin]: 'online' }
+      } catch {
+        nodeStatus.value = { ...nodeStatus.value, [node.origin]: 'offline' }
+      }
+    }))
+  } finally {
+    probing.value = false
+  }
+}
+
 async function load() {
   loading.value = true
-  feedback.value = ''
   loadError.value = ''
+  actionError.value = ''
   try {
-    const [routing, provider] = await Promise.all([
-      get<{ config?: RoutingConfig }>(endpoint),
-      get<{ sharing?: Sharing }>(sharingEndpoint),
+    const [routingResult, sharingResult] = await Promise.allSettled([
+      get<{ available?: boolean; config?: RoutingConfig }>(endpoint),
+      get<{ available?: boolean; sharing?: Sharing }>(sharingEndpoint),
     ])
-    setConfig(routing.config)
-    sharing.value = provider.sharing
-    issued.value = undefined
-    if (provider.sharing?.document_processing !== undefined || provider.sharing?.text_inference !== undefined) {
-      void loadShareableModels()
+    if (routingResult.status === 'rejected') {
+      loadError.value = describeError(routingResult.reason)
+      return
     }
-  } catch (error) {
-    loadError.value = describeError(error)
-    feedback.value = loadError.value
+    if (!routingResult.value.config) {
+      loadError.value = t('system.docReaderRouting.unavailable')
+      return
+    }
+    probeInfo.value = {}
+    nodeStatus.value = {}
+    pairingOpen.value = false
+    issued.value = undefined
+    setRoutingConfig(routingResult.value.config)
+    void probeRemoteNodes()
+    if (sharingResult.status === 'fulfilled' && sharingResult.value.sharing) {
+      setSharing(sharingResult.value.sharing)
+      void loadShareableModels()
+    } else {
+      setSharing(undefined)
+      activeSection.value = 'use'
+    }
   } finally {
     loading.value = false
   }
@@ -283,88 +628,152 @@ async function load() {
 async function loadShareableModels() {
   loadingVisionModels.value = true
   loadingChatModels.value = true
-  visionModelFeedback.value = ''
-  textModelFeedback.value = ''
   try {
     const all = (await listModels()).filter(model => model.id && model.status === 'active')
     visionModels.value = all.filter(model =>
       model.type === 'VLLM' || (model.type === 'KnowledgeQA' && model.parameters?.supports_vision === true))
-    visionModelId.value = sharing.value?.document_model_id
-      || visionModels.value.find(model => model.default_for?.includes('VLLM'))?.id
-      || ''
-    if (!visionModels.value.length) visionModelFeedback.value = t('system.docReaderRouting.noVisionModels')
-
     chatModels.value = all.filter(model => model.type === 'KnowledgeQA')
-    selectedTextModelIds.value = [...(sharing.value?.text_model_ids || [])]
-    if (!chatModels.value.length) textModelFeedback.value = t('system.docReaderRouting.noTextModels')
   } catch (error) {
-    const msg = describeError(error)
-    visionModelFeedback.value = msg
-    textModelFeedback.value = msg
+    actionError.value = describeError(error)
   } finally {
     loadingVisionModels.value = false
     loadingChatModels.value = false
   }
 }
 
-function toggleTextModel(id: string, checked: boolean) {
-  const next = new Set(selectedTextModelIds.value)
-  if (checked) next.add(id)
-  else next.delete(id)
-  selectedTextModelIds.value = [...next]
-}
-
-function enableTextInference() {
-  if (!canSaveTextModels.value) return
-  const validSelected = selectedTextModelIds.value.filter(id => chatModels.value.some(m => m.id === id))
-  return updateSharing({ text_inference: true, text_model_ids: validSelected })
+function openPairing() {
+  if (dirty.value) {
+    actionError.value = t('system.docReaderRouting.saveBeforePair')
+    return
+  }
+  pairingCode.value = ''
+  actionError.value = ''
+  pairingOpen.value = true
 }
 
 async function pair() {
-  const draft = config.value
-  const baseline = saved.value
-  if (busy.value || !draft || !baseline || !pairingCode.value) return
-  const hadDraft = dirty.value
+  const code = pairingCode.value.trim()
+  if (busy.value || !config.value || !saved.value || !code) return
+  if (dirty.value) {
+    actionError.value = t('system.docReaderRouting.saveBeforePair')
+    return
+  }
   pairing.value = true
-  feedback.value = ''
+  actionError.value = ''
   try {
-    const result = await post<{ config: RoutingConfig; node: ProbeResult }>(endpoint + '/pair', {
-      code: pairingCode.value, revision: baseline.revision, enable_if_empty: true,
+    const result = await post<{ config: RoutingConfig; node: ProbeResult }>(`${endpoint}/pair`, {
+      code,
+      revision: saved.value.revision,
+      enable_if_empty: true,
     })
-    documentProcessingNodes.value[result.node.origin] = result.node.capabilities?.includes('document_processing') ?? false
-    setConfig(result.config)
-    const added = result.config.nodes.find(node => node.origin === result.node.origin)
-    if (hadDraft && added) {
-      // Apply the saved node and new revision while retaining unrelated draft edits.
-      const index = draft.nodes.findIndex(node => node.origin === added.origin)
-      const nodes = [...draft.nodes]
-      if (index < 0) nodes.push(added)
-      else nodes[index] = { ...added, weight: nodes[index].weight, document_processing: nodes[index].document_processing }
-      config.value = {
-        ...result.config,
-        enabled: draft.enabled === baseline.enabled ? result.config.enabled : draft.enabled,
-        strategy: draft.strategy === baseline.strategy ? result.config.strategy : draft.strategy,
-        nodes,
-      }
-    }
+    setRoutingConfig(result.config)
+    probeInfo.value = { ...probeInfo.value, [result.node.origin]: result.node }
+    nodeStatus.value = { ...nodeStatus.value, [result.node.origin]: 'online' }
     pairingCode.value = ''
-    feedback.value = t('system.docReaderRouting.pairSuccess', { address: result.node.origin })
-    if (dirty.value) feedback.value += ' ' + t('system.docReaderRouting.unsavedRouting')
+    pairingOpen.value = false
+    MessagePlugin.success(t('system.docReaderRouting.pairSuccess', { address: result.node.origin }))
   } catch (error) {
-    feedback.value = describeRoutingError(error)
+    actionError.value = describeRoutingError(error)
   } finally {
     pairing.value = false
   }
 }
 
-async function issueCode() {
-  issuing.value = true
-  feedback.value = ''
+function removeNode(node: ComputeNodeConfig) {
+  if (!config.value) return
+  const localWeight = localNode.value?.weight ?? 1
+  const remotes = remoteNodes.value.filter(item => item.origin !== node.origin)
+  config.value.nodes = remotes.length
+    ? [...remotes, { origin: 'local', weight: localWeight }]
+    : []
+  if (!remotes.length) config.value.enabled = false
+}
+
+function moveNode(node: ComputeNodeConfig, direction: number) {
+  if (!config.value) return
+  const remotes = remoteNodes.value.slice()
+  const index = remotes.findIndex(item => item.origin === node.origin)
+  const target = index + direction
+  if (index < 0 || target < 0 || target >= remotes.length) return
+  ;[remotes[index], remotes[target]] = [remotes[target], remotes[index]]
+  config.value.nodes = [...remotes, localNode.value ?? { origin: 'local', weight: 1 }]
+}
+
+async function saveRouting() {
+  if (!config.value || !dirty.value) return
+  saving.value = true
+  actionError.value = ''
   try {
-    issued.value = await post<PairingCode>(sharingEndpoint + '/code', { origin: window.location.origin })
+    const payload = clone(config.value)
+    for (const node of payload.nodes) delete node.text_models
+    const result = await put<{ config: RoutingConfig }>(endpoint, payload)
+    setRoutingConfig(result.config)
+    MessagePlugin.success(t('system.docReaderRouting.saved'))
+  } catch (error) {
+    actionError.value = describeRoutingError(error)
+  } finally {
+    saving.value = false
+  }
+}
+
+function discardRouting() {
+  if (!saved.value) return
+  config.value = clone(saved.value)
+  actionError.value = ''
+  pairingOpen.value = false
+}
+
+function onDocumentProcessingChange(enabled: boolean) {
+  if (!enabled || !sharingDraft.value || sharingDraft.value.document_model_id) return
+  const first = visionModels.value.find(model => model.id)
+  if (first?.id) sharingDraft.value.document_model_id = first.id
+}
+
+function onTextInferenceChange(enabled: boolean) {
+  if (!enabled || !sharingDraft.value || sharingDraft.value.text_model_ids.length) return
+  const first = chatModels.value.find(model => model.id)
+  if (first?.id) sharingDraft.value.text_model_ids = [first.id]
+}
+
+async function saveSharing() {
+  const draft = sharingDraft.value
+  if (!draft || !canSaveSharing.value) return
+  savingSharing.value = true
+  actionError.value = ''
+  try {
+    const payload: SharingUpdate = { enabled: draft.enabled }
+    if (draft.enabled) {
+      payload.document_processing = draft.document_processing
+      if (draft.document_model_id) payload.document_model_id = draft.document_model_id
+      payload.text_inference = draft.text_inference
+      payload.text_model_ids = validTextModelIDs.value
+    }
+    const result = await put<{ sharing: Sharing }>(sharingEndpoint, payload)
+    setSharing(result.sharing)
+    issued.value = undefined
+    MessagePlugin.success(t('system.docReaderRouting.savedSharing'))
+  } catch (error) {
+    actionError.value = describeError(error)
+  } finally {
+    savingSharing.value = false
+  }
+}
+
+function discardSharing() {
+  if (!sharingSaved.value) return
+  sharingDraft.value = clone(sharingSaved.value)
+  actionError.value = ''
+}
+
+async function issueCode() {
+  if (!canIssueCode.value) return
+  issuing.value = true
+  actionError.value = ''
+  try {
+    issued.value = await post<PairingCode>(`${sharingEndpoint}/code`, { origin: window.location.origin })
   } catch (error) {
     issued.value = undefined
-    feedback.value = describeError(error)
+    actionError.value = describeError(error)
   } finally {
     issuing.value = false
   }
@@ -374,101 +783,25 @@ async function copyCode() {
   if (!issued.value) return
   try {
     await navigator.clipboard.writeText(issued.value.code)
-    feedback.value = t('system.docReaderRouting.copied')
+    MessagePlugin.success(t('system.docReaderRouting.copied'))
   } catch {
-    feedback.value = t('system.docReaderRouting.manualCopy')
+    actionError.value = t('system.docReaderRouting.manualCopy')
   }
 }
 
-async function updateSharing(value: SharingUpdate) {
-  updatingShare.value = true
-  feedback.value = ''
+async function revokeAll() {
+  if (!sharing.value?.paired_nodes || sharingDirty.value) return
+  revoking.value = true
+  actionError.value = ''
   try {
-    const result = await put<{ sharing: Sharing }>(sharingEndpoint, value)
-    sharing.value = result.sharing
-    selectedTextModelIds.value = [...(result.sharing.text_model_ids || [])]
+    const result = await put<{ sharing: Sharing }>(sharingEndpoint, { revoke: true })
+    setSharing(result.sharing)
     issued.value = undefined
+    MessagePlugin.success(t('system.docReaderRouting.revoked'))
   } catch (error) {
-    feedback.value = describeError(error)
+    actionError.value = describeError(error)
   } finally {
-    updatingShare.value = false
-  }
-}
-
-function enableDocumentProcessing() {
-  if (!canSaveVisionModel.value) return
-  return updateSharing({ document_processing: true, document_model_id: visionModelId.value })
-}
-
-function setSharing(enabled: boolean) {
-  return updateSharing({ enabled })
-}
-
-function revokeAll() {
-  return updateSharing({ revoke: true })
-}
-
-async function checkNode(node: Node) {
-  probing.value = true
-  feedback.value = ''
-  try {
-    const result = await post<ProbeResult>(endpoint + '/probe', node)
-    const canProcess = result.capabilities?.includes('document_processing') ?? false
-    const canText = result.capabilities?.includes('text_inference') ?? false
-    documentProcessingNodes.value[node.origin] = canProcess
-    const discoveredModels = result.text_models || []
-    node.text_models = discoveredModels
-    const savedNode = saved.value?.nodes.find(n => n.origin === node.origin)
-    if (savedNode) savedNode.text_models = JSON.parse(JSON.stringify(discoveredModels))
-    if (canText && canProcess) {
-      feedback.value = t('system.docReaderRouting.documentAndTextReady', {
-        address: result.origin,
-        count: discoveredModels.length,
-      })
-    } else if (canText) {
-      feedback.value = t('system.docReaderRouting.textInferenceReady', {
-        address: result.origin,
-        count: discoveredModels.length,
-      })
-    } else if (canProcess) {
-      feedback.value = t('system.docReaderRouting.documentProcessingReady', { address: result.origin })
-    } else {
-      feedback.value = t('system.docReaderRouting.nodeReady', { address: result.origin })
-    }
-  } catch (error) {
-    feedback.value = describeError(error)
-  } finally {
-    probing.value = false
-  }
-}
-
-function move(index: number, direction: number) {
-  if (!config.value) return
-  const nodes = config.value.nodes
-  const selected = nodes[index]
-  if (!selected || !nodes[index + direction]) return
-  nodes.splice(index, 1)
-  nodes.splice(index + direction, 0, selected)
-}
-
-function removeNode(index: number) {
-  if (!config.value) return
-  config.value.nodes.splice(index, 1)
-  if (!config.value.nodes.length) config.value.enabled = false
-}
-
-async function save() {
-  if (!config.value || !dirty.value) return
-  saving.value = true
-  feedback.value = ''
-  try {
-    const result = await put<{ config: RoutingConfig }>(endpoint, config.value)
-    setConfig(result.config)
-    feedback.value = t('system.docReaderRouting.saved')
-  } catch (error) {
-    feedback.value = describeRoutingError(error)
-  } finally {
-    saving.value = false
+    revoking.value = false
   }
 }
 
@@ -477,22 +810,153 @@ onMounted(load)
 
 <style scoped lang="less">
 .routing-panel { display: grid; gap: 16px; }
-.routing-controls, .node-actions, .issued-code, .node-list li { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.node-form { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; }
-.node-form label, .issued-code label { display: grid; gap: 6px; flex: 1; min-width: 220px; }
-.sharing-section { display: grid; gap: 12px; border-bottom: 1px solid var(--td-component-border); padding-bottom: 16px; }
-h3, p { margin: 0; }
-textarea { resize: vertical; }
-.node-list { padding-inline-start: 24px; }
-.node-list li { margin-block: 8px; }
-.node-address { min-width: 160px; overflow-wrap: anywhere; }
-.text-sharing-block { display: grid; gap: 8px; padding-top: 8px; border-top: 1px dashed var(--td-component-border); }
-.text-sharing-header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
-.text-sharing-desc { font-size: var(--app-text-xs); color: var(--td-text-color-secondary); }
-.text-model-list { display: flex; flex-wrap: wrap; gap: 10px 16px; }
-.text-model-checkbox { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
-.node-text-models { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: var(--app-text-xs); color: var(--td-text-color-secondary); }
-.node-model-pill { padding: 1px 8px; border-radius: var(--app-radius-lg); background: var(--td-bg-color-secondarycontainer); color: var(--td-text-color-primary); }
-input, select, textarea { background: var(--td-bg-color-container); color: var(--td-text-color-primary); border: 1px solid var(--td-component-border); border-radius: var(--app-radius-xs); padding: 5px 8px; }
-input[type='number'] { width: 70px; }
+.section-switch { align-self: start; }
+.section-panel { display: grid; gap: 16px; }
+.section-lead { margin: 0; color: var(--td-text-color-secondary); }
+.policy-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.empty-state {
+  display: grid;
+  gap: 12px;
+  padding: 20px;
+  border: 1px dashed var(--td-component-border);
+  border-radius: var(--app-radius-lg);
+}
+.empty-state h4, .empty-state p { margin: 0; }
+.empty-state p { color: var(--td-text-color-secondary); }
+.pair-form { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.pair-form--inline { padding: 12px; border: 1px solid var(--td-component-border); border-radius: var(--app-radius-lg); }
+.pair-field { flex: 1; min-width: 240px; display: grid; gap: 6px; }
+.pair-actions { display: flex; align-items: center; gap: 8px; }
+.policy-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.policy-copy strong { display: block; }
+.policy-copy p { margin: 4px 0 0; color: var(--td-text-color-secondary); }
+.node-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.node-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--td-component-border);
+  border-radius: var(--app-radius-lg);
+}
+.node-item.is-offline { opacity: 0.72; }
+.node-dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--td-gray-color-5);
+}
+.node-dot.is-online { background: var(--td-success-color); }
+.node-dot.is-offline { background: var(--td-error-color); }
+.node-main { flex: 1; min-width: 0; display: grid; gap: 6px; }
+.node-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.node-address { font-weight: 600; overflow-wrap: anywhere; }
+.node-caps { display: flex; gap: 6px; flex-wrap: wrap; }
+.cap-tag {
+  padding: 1px 8px;
+  border-radius: var(--app-radius-pill);
+  background: var(--td-bg-color-secondarycontainer);
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-xs);
+}
+.advanced-block { padding-top: 8px; border-top: 1px solid var(--td-component-border); }
+.advanced-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--td-text-color-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.advanced-body { display: grid; gap: 16px; padding-top: 8px; }
+.advanced-section { display: grid; gap: 8px; }
+.advanced-section h4 { margin: 0; font-size: var(--app-text-sm); }
+.order-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.order-row, .weight-row, .capability-row, .model-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.order-label, .model-node { flex: 1; min-width: 160px; overflow-wrap: anywhere; }
+.weight-row :deep(.t-input-number) { width: 100px; }
+.capability-row { justify-content: space-between; }
+.model-pills { display: flex; gap: 6px; flex-wrap: wrap; }
+.model-pill {
+  padding: 1px 8px;
+  border-radius: var(--app-radius-pill);
+  background: var(--td-bg-color-secondarycontainer);
+  font-size: var(--app-text-xs);
+}
+.save-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--td-component-border);
+}
+.dirty-hint { margin-right: auto; color: var(--td-warning-color); font-size: var(--app-text-sm); }
+.setting-row, .capability-setting {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.setting-copy strong { display: block; }
+.setting-copy p { margin: 4px 0 0; color: var(--td-text-color-secondary); font-size: var(--app-text-sm); }
+.capability-block { display: grid; gap: 12px; }
+.capability-block h4 { margin: 0; font-size: var(--app-text-sm); }
+.capability-setting {
+  padding: 12px;
+  border: 1px solid var(--td-component-border);
+  border-radius: var(--app-radius-lg);
+}
+.capability-control {
+  display: flex;
+  min-width: 240px;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+.model-select { width: 260px; max-width: 100%; }
+.text-model-group { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px 16px; }
+.muted { margin: 0; color: var(--td-text-color-secondary); font-size: var(--app-text-sm); }
+.access-code-block {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--td-component-border);
+  border-radius: var(--app-radius-lg);
+}
+.access-code-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.access-code-head h4 { margin: 0; }
+.access-code-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.issued-code { display: grid; gap: 8px; }
+.issued-code p { margin: 0; color: var(--td-text-color-secondary); font-size: var(--app-text-sm); }
+
+@media (max-width: 720px) {
+  .capability-setting, .setting-row { flex-direction: column; }
+  .capability-control { width: 100%; min-width: 0; align-items: flex-start; }
+  .capability-control :deep(.t-switch) { align-self: flex-start; flex-shrink: 0; }
+  .model-select { width: 100%; }
+  .text-model-group { justify-content: flex-start; }
+}
 </style>
