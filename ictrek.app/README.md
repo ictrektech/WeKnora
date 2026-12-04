@@ -224,6 +224,59 @@ VOS bridge（平台向同源应用 iframe 注入的接口）使用 `window.vos_p
 
 已实现（打包模板）：AMD64、ARM64 后端默认将 `WEKNORA_LANGUAGE` 设为空，采用前端发送的 `Accept-Language`（请求中的语言偏好）；未提供请求头时回退到 `zh-CN`。内置智能体名称、描述以及新入库任务生成摘要和问题时的语言提示跟随该偏好。显式配置非空 `WEKNORA_LANGUAGE` 仍优先于请求头。重新打包并升级、重建后端容器后生效；已有安装包和已生成内容不会自动改变。
 
+## 外部语言包导出与回写（繁体中文协作）
+
+前端主界面语言包按业务域拆在 `frontend/src/i18n/locales/<locale>/` 下的 9 个 `.ts` 文件中（由 `frontend/src/i18n/locales/domains.ts` 维护命名空间映射）。为了方便外部译者或台湾团队审校，使用 [locale_json.mjs](scripts/locale_json.mjs)（基于 Node 原生执行，无额外依赖）将其导出为单个 JSON 文件，校对后再安全拆回源码。
+
+### 1. 导出 JSON
+
+在 `apps/WeKnora` 目录下运行：
+
+```bash
+# 导出繁体中文（默认输出到 ictrek.app/i18n/HybRAG-zh-TW.json）
+node ictrek.app/scripts/locale_json.mjs export --locale zh-TW
+
+# 可选：同时导出一份简体中文给译者作原文对照
+node ictrek.app/scripts/locale_json.mjs export --locale zh-CN
+
+# 如需指定输出路径
+node ictrek.app/scripts/locale_json.mjs export --locale zh-TW --out /path/to/HybRAG-zh-TW.json
+```
+
+发给外部协作者时的建议：
+- 保留本次导出的原始 `HybRAG-zh-TW.json` 作为基线（并记录脚本打印的 commit），回写时用于三方合并，避免覆盖等待期间新增或合入上游的词条。
+- 提醒译者只修改值（value），不要改键名（key）、JSON 结构，也不要删除或改写 `{count}`、`{name}` 等占位符和 HTML 标签。
+
+### 2. 校验并回写到 `.ts` 源码
+
+收到校对后的 JSON（如 `HybRAG-zh-TW-reviewed.json`）后，先做预检，再正式写回：
+
+```bash
+# 第一步：预检（不修改任何文件），查看改动条数、缺失/多余 key 及占位符检查结果
+node ictrek.app/scripts/locale_json.mjs import HybRAG-zh-TW-reviewed.json \
+  --locale zh-TW \
+  --base ictrek.app/i18n/HybRAG-zh-TW.json \
+  --dry-run
+
+# 第二步：正式回写到 frontend/src/i18n/locales/zh-TW/ 下的 9 个 .ts 文件
+node ictrek.app/scripts/locale_json.mjs import HybRAG-zh-TW-reviewed.json \
+  --locale zh-TW \
+  --base ictrek.app/i18n/HybRAG-zh-TW.json
+```
+
+回写保护机制：
+- 传入 `--base` 时做三方合并：仅采用译者相对基线修改过的条目；仓库中期间新增或改动的条目会被保留。
+- 缺失的 key 会保留当前仓库原值，不会删除；多余的未知 key 会忽略。
+- 若检测到 `{xxx}` 占位符与原文不一致，默认中止写入并列出冲突条目；人工确认确需调整时可加 `--force` 强制写入。
+
+### 3. 回写后验证与范围说明
+
+- 回写完成后，在构建机或带前端依赖的环境运行 `pnpm --dir frontend check-i18n`，并用 `git diff frontend/src/i18n/locales/zh-TW/` 抽查改动。
+- 该脚本覆盖主界面全部词条；以下零散多语言位置不在主语言包内，如需同步给外部校对需单独处理：
+  - 嵌入聊天访客端：`frontend/src/i18n/embed.ts` 中的 `zh-TW` 区块
+  - 后端内置智能体名称与简介：`config/builtin_agents.yaml` 中的 `zh-TW` 字段
+  - VOS 应用商店与导航菜单：`ictrek.app/src/manifest.yml` 与 `ictrek.app/src/routers.yml`
+
 ## MCPHub 自动发现
 
 HybRAG 通过同一 `vos_default` 网络访问 MCPHub，默认地址为 `http://mcphub:3000/app/com.ictrek.mcphub`，可由安装配置 `MCPHUB_BASE_URL` 覆盖。空间管理员在「工具箱 → MCP 服务」中查看、同步并启用 MCPHub 服务；MCPHub 中新增或删除服务时页面每分钟同步一次，也可手动同步。
