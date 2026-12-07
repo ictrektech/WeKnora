@@ -9,6 +9,26 @@
 | 未实现 | 自动发现全部 fork 定制、低编号新增迁移及存量升级回归的专用 CI 门禁 |
 | 下一步 | 固定提交，审查本地兼容与迁移历史，合并后完成对应验证再提交 |
 
+## 2026-12-07 上游整合记录
+
+基于 fork `e6242e025`，将 Tencent `main` 从上次合入的 `a33076802` 推进至 `fe5536297`。上游新增 104 个提交，变更 394 个文件，无删除或重命名文件。审查双方均有改动的 86 个文件，通过一次合并解决 17 个冲突：
+
+- 合入上游安全与稳定性修复：内置模型密钥隔离、DocReader 请求鉴权与独立转换隔离、PDF 字符映射更新（`pdfminer-six` 升级至 `20260107`）、归档解压边界、MCP 端点变更与内置身份保护、SQL 改写校验、存储归属与跨存储删除/克隆修复、Mattermost 附件校验、嵌入授权签名与文件代理通道隔离、IM 凭据脱敏加密，以及 Wiki 摄取进度/预算/失败隔离与前端流式渲染优化。
+- 保留本地定制：继续保持已删除的 `.github/workflows/docreader.yml`；`grpc_parser.go` 同时保留算力节点 `connectWithAuth` 与上游 `LoadAuthConfigForAddress`；`docreader/uv.lock` 保留阿里云 PyPI 镜像并同步 `pdfminer-six 20260107`；模型层保留脱敏字段、`schedulergateway.Client` 包装及 `90s` 远端连接检测超时；MCP 保留 `MCPServiceSource`/`MCPUpdateDropSecrets` 并在 `CreateMCPService` 合并字段映射；`knowledge_process.go`/`knowledgebase.go`/`wiki_ingest.go`/`task.go` 保留 V-Note 写保护、智能归档限制、后台 LLM 并发槽位与本地任务类型。
+- 修正合并后测试暴露的 4 处兼容项：移除 `resource.go` 自动合并重复声明的 `ErrResourceNotFound`；调整 `model_credentials.go` 中内置模型与 `canMutateModel` 权限校验顺序；补齐 2 个新增上游路由测试的 fork 构造函数参数；更新 `chatImageLoading.ts` 对最小 DOM 替身的空值保护、`WikiDocumentRecovery.vue` 的 2 处主题变量以及 `connectionCheck.test.ts` 的 fork 导入与 `90s` 超时契约。
+
+合并前与已发布 `vos-hybrag-v0.1.92`（`cfc59e293`）的迁移上界均为 PostgreSQL `169`、SQLite `74`；两套历史迁移逐字节不变，新增上游迁移按序追加：
+
+| 用途 | PostgreSQL 上游 → fork | SQLite 上游 → fork |
+| --- | --- | --- |
+| `agent_prompts` 主体字段宽度 | `000138` → `000170` | 无 |
+| Wiki 摄取进度与栅栏 | `000139` → `000171` | `000054` → `000075` |
+| Wiki 来源尝试触发器栅栏 | `000140` → `000172` | 无 |
+| `task_pending_ops.dedup_key` 扩为 `TEXT` | `000141` → `000173` | 无 |
+| Wiki 摄取预算与结果快照 | `000142` → `000174` | `000055` → `000076` |
+
+源码同步至 `tc232` 的 `~/dev/repos/WeKnora`，验证产物位于 `~/dev/build/weknora-upstream-20261207`：两套迁移文件配对检查、`make upstream-quick-check`、Go 根模块 `sqlite_fts5` 全量测试（149 个包）、`go vet`、后端编译、`client` 与 `cli` 测试及 Swagger 规范一致检查全部通过；隔离 ParadeDB PostgreSQL 17 容器完成空库（`0 → 174`）与从 `169` 升级（`169 → 174`，幂等复跑 `dirty=false`）及 Wiki 迁移往返测试；SQLite 空库（`0 → 76`）与升级（`74 → 75`）测试通过。前端 `type-check`、`VITE_BASE_PATH=./ npm run build-only`、单测（3,246 通过、0 失败、1 条件跳过）及 E2E（40/40 通过，`--retries=0`）全部通过；`docreader/uv.lock` 通过 `uv lock --check`。未包含实机 VOS 升级、新镜像构建发布及业务库验证。
+
 ## 2026-11-30 上游整合记录
 
 基于 fork `05de6945b`，将 Tencent `main` 从上次合入的 `71c32af92`（上游 `v0.9.1`）推进至 `a33076802`。上游新增 282 个提交，变更 621 个文件。审查双方均有改动的 86 个文件，通过一次合并解决 13 个冲突。

@@ -84,7 +84,7 @@ var queueDefinitions = []QueueDefinition{
 	{Name: QueueSync, Pool: WorkerPoolMaintenance, Weight: 2, TaskTypes: []string{TypeDataSourceSync}},
 	{Name: QueueMaintenance, Pool: WorkerPoolMaintenance, Weight: 1, TaskTypes: []string{
 		TypeFAQImport, TypeKBClone, TypeIndexDelete, TypeKBDelete,
-		TypeKnowledgeListDelete, TypeKnowledgeListReparse, TypeKnowledgeMove,
+		TypeKnowledgeListDelete, TypeKnowledgeListReparse, TypeKnowledgeListReembed, TypeKnowledgeMove,
 	}},
 	{Name: QueueWiki, Pool: WorkerPoolWiki, Weight: 1, TaskTypes: []string{TypeWikiIngest, TypeWikiFinalize}},
 }
@@ -245,11 +245,13 @@ const (
 	TypeKBDelete                      = "kb:delete"                  // 知识库删除任务
 	TypeKnowledgeListDelete           = "knowledge:list_delete"      // 批量删除知识任务
 	TypeKnowledgeListReparse          = "knowledge:list_reparse"     // 批量重解析知识任务
+	TypeKnowledgeListReembed          = "knowledge:list_reembed"     // re-embed stored chunks of a knowledge list
 	TypeKnowledgeMove                 = "knowledge:move"             // 知识移动任务
 	TypeDataTableSummary              = "datatable:summary"          // 表格摘要任务
 	TypeImageMultimodal               = "image:multimodal"           // 图片多模态处理任务（OCR + VLM Caption）
 	TypeKnowledgePostProcess          = "knowledge:post_process"     // 知识后处理任务（统一调度）
 	TypeKnowledgeAutoTag              = "knowledge:auto_tag"         // 文档自动关联知识库已有标签
+	TypeKnowledgeBaseProfile          = "kb:profile"                 // 知识库描述（画像）生成任务
 	TypeManualProcess                 = "manual:process"             // 手工知识更新任务（cleanup + 重新索引）
 	TypeDataSourceSync                = "datasource:sync"            // 数据源同步任务
 	TypeWikiIngest                    = "wiki:ingest"                // Wiki 页面同步任务
@@ -259,7 +261,6 @@ const (
 	TypeContractReviewAnalyze         = "contract_review:analyze"
 	TypeSmartArchiveDocumentProcess   = "smart_archive:document_process"
 	TypeSmartArchiveMirrorProcess     = "smart_archive:mirror_process"
-	TypeKnowledgeBaseProfile          = "kb:profile" // 知识库描述（画像）生成任务
 	// TypeMemoryExtract 长期记忆抽取任务（会话轮次防抖后异步执行）
 	TypeMemoryExtract = "memory:extract"
 )
@@ -448,6 +449,11 @@ type KBDeletePayload struct {
 	// soft-delete) so the async worker can resolve the right store. nil means
 	// the KB had no binding — falls back to EffectiveEngines.
 	VectorStoreID *string `json:"vector_store_id,omitempty"`
+	// StorageBackendID and StorageProvider snapshot the KB's storage binding
+	// before soft-delete so the async worker removes physical files and
+	// extracted images from the exact backend the KB used.
+	StorageBackendID *string `json:"storage_backend_id,omitempty"`
+	StorageProvider  string  `json:"storage_provider,omitempty"`
 }
 
 // KnowledgeListDeletePayload represents the batch knowledge delete task payload
@@ -470,6 +476,27 @@ type KnowledgeListReparsePayload struct {
 	Initiator       TaskInitiator              `json:"initiator,omitempty"`
 	Language        string                     `json:"language,omitempty"`
 }
+
+// KnowledgeListReembedPayload is the payload of TypeKnowledgeListReembed. It
+// is a separate task type rather than a mode of the reparse task so that a
+// worker that predates it cannot pick it up and run a full reparse instead.
+type KnowledgeListReembedPayload struct {
+	TracingContext
+	KnowledgeBaseID string        `json:"knowledge_base_id"`
+	TenantID        uint64        `json:"tenant_id"`
+	KnowledgeIDs    []string      `json:"knowledge_ids"`
+	Initiator       TaskInitiator `json:"initiator,omitempty"`
+}
+
+// Modes of POST /knowledge-bases/{id}/rebuild-index.
+const (
+	// RebuildIndexModeReparse re-parses every document, producing chunks,
+	// generated questions, summaries, OCR text and captions again. Default.
+	RebuildIndexModeReparse = "reparse"
+	// RebuildIndexModeReembed rebuilds the index entries from the chunks and
+	// generated questions already stored, calling only the embedding model.
+	RebuildIndexModeReembed = "reembed"
+)
 
 // KnowledgeMovePayload represents the knowledge move task payload
 type KnowledgeMovePayload struct {

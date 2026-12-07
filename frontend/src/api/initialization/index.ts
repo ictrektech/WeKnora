@@ -336,6 +336,7 @@ interface BaseModelTestPayload {
 // 检查远程API模型
 export function checkRemoteModel(modelConfig: {
     modelName: string;
+    modelType?: 'KnowledgeQA' | 'VLLM';
     baseUrl: string;
     apiKey?: string;
     provider?: string;
@@ -346,6 +347,7 @@ export function checkRemoteModel(modelConfig: {
     available: boolean;
     message?: string;
 }> {
+    // Allow slow cold-starting models (including 60s vision probes and V-Scheduler loads) to finish.
     return new Promise((resolve, reject) => {
         post('/api/v1/initialization/remote/check', modelConfig, { timeout: 90000 })
             .then((response: any) => {

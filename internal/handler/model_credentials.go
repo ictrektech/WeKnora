@@ -59,27 +59,32 @@ func (h *ModelCredentialsHandler) Put(c *gin.Context) {
 		c.Error(errors.NewBadRequestError(err.Error()))
 		return
 	}
-	if req.APIKey == nil && req.AppSecret == nil {
-		m, err := h.svc.GetModelByID(ctx, id)
-		if err != nil || m == nil {
-			c.Error(errors.NewNotFoundError("Model not found"))
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"success": true, "data": dto.CredentialsResponse{
-			Fields: map[string]dto.CredentialFieldMetadata{
-				"api_key":    {Configured: m.Parameters.APIKey != ""},
-				"app_secret": {Configured: m.Parameters.AppSecret != ""},
-			},
-		}})
-		return
-	}
 	model, err := h.svc.GetModelByID(ctx, id)
 	if err != nil || model == nil {
 		c.Error(errors.NewNotFoundError("Model not found"))
 		return
 	}
+	if model.IsBuiltin && !types.IsSystemAdminFromContext(ctx) {
+		_ = c.Error(errors.NewForbiddenError(
+			"only system administrators can modify builtin model credentials"))
+		return
+	}
 	if !canMutateModel(ctx, model) {
 		c.Error(errors.NewForbiddenError("you cannot modify this model"))
+		return
+	}
+	if req.APIKey == nil && req.AppSecret == nil {
+		if !model.IsBuiltin && types.IsSystemAdminBuiltinOnlyFromContext(ctx) {
+			_ = c.Error(errors.NewForbiddenError(
+				"only workspace administrators can modify workspace model credentials"))
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": dto.CredentialsResponse{
+			Fields: map[string]dto.CredentialFieldMetadata{
+				"api_key":    {Configured: model.Parameters.APIKey != ""},
+				"app_secret": {Configured: model.Parameters.AppSecret != ""},
+			},
+		}})
 		return
 	}
 

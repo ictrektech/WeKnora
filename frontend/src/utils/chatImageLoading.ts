@@ -20,16 +20,18 @@ function syncImage(img: HTMLImageElement): void {
 export function hydrateChatImageVisibility(root: ParentNode): void {
   // A streaming patch can add text or replace an image with a download card.
   root.querySelectorAll<HTMLParagraphElement>(`p[${imageStateAttribute}]`).forEach(parent => {
+    if (parent?.tagName !== 'P' || !parent.children) return;
     if (parent.children.length !== 1 || parent.textContent?.trim()
       || !parent.firstElementChild?.hasAttribute(imageStateAttribute)) {
       parent.removeAttribute(imageStateAttribute);
     }
   });
   root.querySelectorAll<HTMLImageElement>(`img[${imageStateAttribute}]`).forEach(img => {
+    if (!img?.hasAttribute?.(imageStateAttribute)) return;
     if (!boundImages.has(img)) {
       boundImages.add(img);
-      img.addEventListener('load', () => syncImage(img));
-      img.addEventListener('error', () => syncImage(img));
+      img.addEventListener?.('load', () => syncImage(img));
+      img.addEventListener?.('error', () => syncImage(img));
     }
     // Cached loads can finish before the component's mounted/updated hook.
     syncImage(img);

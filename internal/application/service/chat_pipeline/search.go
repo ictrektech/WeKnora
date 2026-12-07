@@ -320,6 +320,9 @@ func removePartialOverlaps(ctx context.Context, results []*types.SearchResult) [
 				"dropped_id": entries[victim].result.ID,
 				"contained":  contained,
 			})
+			if victim == i {
+				break
+			}
 		}
 	}
 

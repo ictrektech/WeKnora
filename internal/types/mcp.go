@@ -34,6 +34,9 @@ const (
 // API key, token and custom headers along with the update.
 const MCPUpdateDropSecrets = "drop_secrets"
 
+// ErrMCPOAuthEndpointMove prevents reusing a service identity with another OAuth endpoint.
+var ErrMCPOAuthEndpointMove = errors.New("create a new MCP service to change an OAuth endpoint")
+
 // MCPService represents an MCP (Model Context Protocol) service configuration
 type MCPService struct {
 	// UsageInstructions is maintained locally and is not overwritten by directory refresh.
