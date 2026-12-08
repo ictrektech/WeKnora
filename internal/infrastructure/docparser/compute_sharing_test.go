@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -287,5 +288,127 @@ func TestComputeSharingPairsOnceAndServesLocalReader(t *testing.T) {
 	}
 	if err := reloaded.authorize(auth, false); status.Code(err) != codes.Unauthenticated {
 		t.Fatalf("expected credential revoked, got %v", err)
+	}
+}
+
+func TestComputeSharingPairedDevicesAndRevokeDevice(t *testing.T) {
+	providerFile := filepath.Join(t.TempDir(), "docreader-sharing.json")
+	legacySecret := "legacy-secret-token"
+	legacyHash := computeSecretHash(legacySecret)
+	if err := os.WriteFile(providerFile, []byte(`{"enabled":true,"credentials":["`+legacyHash+`"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	share, err := NewComputeSharing(providerFile, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := share.Status()
+	if st.PairedNodes != 1 || len(st.PairedDevices) != 1 || !st.PairedDevices[0].Legacy {
+		t.Fatalf("expected 1 legacy paired device, got %+v", st)
+	}
+	legacyID := st.PairedDevices[0].ID
+
+	// Authenticated request from legacy device should backfill remote_addr and last_seen_at.
+	legacyCtx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(
+		"authorization", "Bearer "+legacySecret,
+		"x-forwarded-for", "192.168.1.207, 10.0.0.1",
+	))
+	if err := share.authorize(legacyCtx, false); err != nil {
+		t.Fatalf("expected legacy credential to authorize: %v", err)
+	}
+	st = share.Status()
+	if st.PairedDevices[0].RemoteAddr != "192.168.1.207" || st.PairedDevices[0].LastSeenAt == nil {
+		t.Fatalf("expected legacy remote_addr and last_seen_at to be populated, got %+v", st.PairedDevices[0])
+	}
+
+	// Redeem a new device with client origin, hostname, and x-real-ip.
+	issueTicket := func() string {
+		ticket, err := newComputeSecret()
+		if err != nil {
+			t.Fatal(err)
+		}
+		share.mu.Lock()
+		share.pendingHash = computeSecretHash(ticket)
+		share.pendingUntil = time.Now().Add(time.Minute)
+		share.mu.Unlock()
+		return ticket
+	}
+
+	ticket1 := issueTicket()
+	pairCtx1 := metadata.NewIncomingContext(t.Context(), metadata.Pairs(
+		"authorization", "Bearer "+ticket1,
+		computePairingHeader, "1",
+		computeClientOriginHeader, "https://192.168.1.207:1180",
+		computeClientNameHeader, "E1001NX-0F43C4",
+		"x-real-ip", "192.168.1.207",
+	))
+	secret1, err := share.redeem(pairCtx1)
+	if err != nil {
+		t.Fatalf("redeem 1 failed: %v", err)
+	}
+
+	// Re-pairing from the same origin should replace the previous entry for that origin.
+	ticket2 := issueTicket()
+	pairCtx2 := metadata.NewIncomingContext(t.Context(), metadata.Pairs(
+		"authorization", "Bearer "+ticket2,
+		computePairingHeader, "1",
+		computeClientOriginHeader, "https://192.168.1.207:1180",
+		computeClientNameHeader, "E1001NX-NEW",
+		"x-real-ip", "192.168.1.207",
+	))
+	secret2, err := share.redeem(pairCtx2)
+	if err != nil {
+		t.Fatalf("redeem 2 failed: %v", err)
+	}
+
+	st = share.Status()
+	if st.PairedNodes != 2 || len(st.PairedDevices) != 2 {
+		t.Fatalf("expected 2 devices (legacy + deduplicated 207), got %+v", st.PairedDevices)
+	}
+	// Old secret1 must no longer work, new secret2 must work.
+	auth1 := metadata.NewIncomingContext(t.Context(), metadata.Pairs("authorization", "Bearer "+secret1))
+	if err := share.authorize(auth1, false); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("expected replaced credential to be rejected, got %v", err)
+	}
+	auth2 := metadata.NewIncomingContext(t.Context(), metadata.Pairs("authorization", "Bearer "+secret2))
+	if err := share.authorize(auth2, false); err != nil {
+		t.Fatalf("expected new credential to authorize: %v", err)
+	}
+
+	// Verify metadata of second device.
+	var dev207 ComputePairedDevice
+	for _, d := range st.PairedDevices {
+		if d.ID != legacyID {
+			dev207 = d
+		}
+	}
+	if dev207.Origin != "https://192.168.1.207:1180" || dev207.Name != "E1001NX-NEW" || dev207.RemoteAddr != "192.168.1.207" || dev207.Legacy || dev207.PairedAt == nil {
+		t.Fatalf("unexpected paired device metadata: %+v", dev207)
+	}
+
+	// Revoking unknown ID returns ErrPairedDeviceNotFound.
+	if err := share.RevokeDevice("nonexistent"); !errors.Is(err, ErrPairedDeviceNotFound) {
+		t.Fatalf("expected ErrPairedDeviceNotFound, got %v", err)
+	}
+
+	// Revoking only the legacy device leaves dev207 working and survives reload.
+	if err := share.RevokeDevice(legacyID); err != nil {
+		t.Fatalf("RevokeDevice failed: %v", err)
+	}
+	if err := share.authorize(legacyCtx, false); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("expected revoked legacy device to be rejected, got %v", err)
+	}
+	if err := share.authorize(auth2, false); err != nil {
+		t.Fatalf("expected remaining device to stay authorized: %v", err)
+	}
+
+	reloaded, err := NewComputeSharing(providerFile, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reloadedStatus := reloaded.Status()
+	if reloadedStatus.PairedNodes != 1 || len(reloadedStatus.PairedDevices) != 1 || reloadedStatus.PairedDevices[0].ID != dev207.ID {
+		t.Fatalf("expected reloaded sharing to keep only dev207, got %+v", reloadedStatus)
 	}
 }

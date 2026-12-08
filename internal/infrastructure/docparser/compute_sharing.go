@@ -22,25 +22,43 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 )
 
 const (
-	computePairingPrefix    = "hybrag-pair-v1."
-	computePairingHeader    = "hybrag-docreader-pair"
-	computeCredentialHeader = "hybrag-docreader-credential"
-	computePairingTTL       = 10 * time.Minute
-	maxSharedNodes          = 32
-	maxSharedTextModels     = 32
+	computePairingPrefix        = "hybrag-pair-v1."
+	computePairingHeader        = "hybrag-docreader-pair"
+	computeCredentialHeader     = "hybrag-docreader-credential"
+	computeClientOriginHeader   = "hybrag-docreader-client-origin"
+	computeClientNameHeader     = "hybrag-docreader-client-name"
+	computePairingTTL           = 10 * time.Minute
+	computeLastSeenPersistGap   = time.Minute
+	maxSharedNodes              = 32
+	maxSharedTextModels         = 32
+	maxClientOriginLen          = 256
+	maxClientNameLen            = 128
+	maxRemoteAddrLen            = 128
 )
 
+type pairedComputeCredential struct {
+	ID         string    `json:"id"`
+	Hash       string    `json:"hash"`
+	Origin     string    `json:"origin,omitempty"`
+	Name       string    `json:"name,omitempty"`
+	RemoteAddr string    `json:"remote_addr,omitempty"`
+	PairedAt   time.Time `json:"paired_at,omitempty"`
+	LastSeenAt time.Time `json:"last_seen_at,omitempty"`
+}
+
 type computeSharingConfig struct {
-	Enabled            bool                  `json:"enabled"`
-	DocumentProcessing bool                  `json:"document_processing,omitempty"`
-	DocumentModel      *ComputeDocumentModel `json:"document_model,omitempty"`
-	TextInference      bool                  `json:"text_inference,omitempty"`
-	TextModels         []ComputeTextModel    `json:"text_models,omitempty"`
-	Credentials        []string              `json:"credentials"`
+	Enabled            bool                      `json:"enabled"`
+	DocumentProcessing bool                      `json:"document_processing,omitempty"`
+	DocumentModel      *ComputeDocumentModel     `json:"document_model,omitempty"`
+	TextInference      bool                      `json:"text_inference,omitempty"`
+	TextModels         []ComputeTextModel        `json:"text_models,omitempty"`
+	Credentials        []string                  `json:"credentials"`
+	PairedDevices      []pairedComputeCredential `json:"paired_devices,omitempty"`
 }
 
 type ComputeDocumentModel struct {
@@ -68,18 +86,30 @@ type ComputeTextModelInfo struct {
 	ContextWindow int    `json:"context_window,omitempty"`
 }
 
+type ComputePairedDevice struct {
+	ID         string     `json:"id"`
+	Origin     string     `json:"origin,omitempty"`
+	Name       string     `json:"name,omitempty"`
+	RemoteAddr string     `json:"remote_addr,omitempty"`
+	PairedAt   *time.Time `json:"paired_at,omitempty"`
+	LastSeenAt *time.Time `json:"last_seen_at,omitempty"`
+	Legacy     bool       `json:"legacy,omitempty"`
+}
+
 type ComputeSharingStatus struct {
-	Enabled            bool     `json:"enabled"`
-	DocumentProcessing bool     `json:"document_processing"`
-	DocumentModelID    string   `json:"document_model_id,omitempty"`
-	TextInference      bool     `json:"text_inference"`
-	TextModelIDs       []string `json:"text_model_ids,omitempty"`
-	PairedNodes        int      `json:"paired_nodes"`
+	Enabled            bool                  `json:"enabled"`
+	DocumentProcessing bool                  `json:"document_processing"`
+	DocumentModelID    string                `json:"document_model_id,omitempty"`
+	TextInference      bool                  `json:"text_inference"`
+	TextModelIDs       []string              `json:"text_model_ids,omitempty"`
+	PairedNodes        int                   `json:"paired_nodes"`
+	PairedDevices      []ComputePairedDevice `json:"paired_devices"`
 }
 
 var (
 	ErrComputeDocumentModelRequired = errors.New("select a vision model before enabling document processing")
 	ErrComputeTextModelRequired     = errors.New("select at least one chat model before enabling text inference")
+	ErrPairedDeviceNotFound         = errors.New("paired device not found")
 )
 
 type ComputePairingCode struct {
@@ -94,17 +124,72 @@ type computePairingBundle struct {
 }
 
 type ComputeSharing struct {
-	mu           sync.Mutex
-	path         string
-	gateway      string
-	local        *GRPCDocumentReader
-	config       computeSharingConfig
-	pendingHash  string
-	pendingUntil time.Time
+	mu                sync.Mutex
+	path              string
+	gateway           string
+	local             *GRPCDocumentReader
+	config            computeSharingConfig
+	pendingHash       string
+	pendingUntil      time.Time
+	lastSeenPersisted map[string]time.Time
+}
+
+func deviceIDFromHash(hash string) string {
+	if len(hash) >= 12 {
+		return "dev-" + hash[:12]
+	}
+	return "dev-" + hash
+}
+
+func normalizeSharingDevices(cfg *computeSharingConfig) {
+	devices := make([]pairedComputeCredential, 0, len(cfg.PairedDevices)+len(cfg.Credentials))
+	seen := make(map[string]bool, len(cfg.PairedDevices)+len(cfg.Credentials))
+	for _, dev := range cfg.PairedDevices {
+		dev.Hash = strings.TrimSpace(dev.Hash)
+		if dev.Hash == "" || seen[dev.Hash] {
+			continue
+		}
+		if strings.TrimSpace(dev.ID) == "" {
+			dev.ID = deviceIDFromHash(dev.Hash)
+		}
+		seen[dev.Hash] = true
+		devices = append(devices, dev)
+	}
+	for _, rawHash := range cfg.Credentials {
+		h := strings.TrimSpace(rawHash)
+		if h == "" || seen[h] {
+			continue
+		}
+		seen[h] = true
+		devices = append(devices, pairedComputeCredential{
+			ID:   deviceIDFromHash(h),
+			Hash: h,
+		})
+	}
+	cfg.PairedDevices = devices
+	syncSharingCredentials(cfg)
+}
+
+func syncSharingCredentials(cfg *computeSharingConfig) {
+	if len(cfg.PairedDevices) == 0 {
+		cfg.PairedDevices = nil
+		cfg.Credentials = nil
+		return
+	}
+	creds := make([]string, 0, len(cfg.PairedDevices))
+	for _, dev := range cfg.PairedDevices {
+		creds = append(creds, dev.Hash)
+	}
+	cfg.Credentials = creds
 }
 
 func NewComputeSharing(path, gateway string, local *GRPCDocumentReader) (*ComputeSharing, error) {
-	s := &ComputeSharing{path: path, gateway: gateway, local: local}
+	s := &ComputeSharing{
+		path:              path,
+		gateway:           gateway,
+		local:             local,
+		lastSeenPersisted: make(map[string]time.Time),
+	}
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
@@ -114,6 +199,12 @@ func NewComputeSharing(path, gateway string, local *GRPCDocumentReader) (*Comput
 	}
 	if err := json.Unmarshal(raw, &s.config); err != nil {
 		return nil, fmt.Errorf("invalid saved DocReader sharing configuration")
+	}
+	normalizeSharingDevices(&s.config)
+	for _, dev := range s.config.PairedDevices {
+		if !dev.LastSeenAt.IsZero() {
+			s.lastSeenPersisted[dev.ID] = dev.LastSeenAt
+		}
 	}
 	return s, nil
 }
@@ -131,13 +222,33 @@ func (s *ComputeSharing) Status() ComputeSharingStatus {
 			textIDs = append(textIDs, m.ModelID)
 		}
 	}
+	devices := make([]ComputePairedDevice, 0, len(s.config.PairedDevices))
+	for _, dev := range s.config.PairedDevices {
+		item := ComputePairedDevice{
+			ID:         dev.ID,
+			Origin:     dev.Origin,
+			Name:       dev.Name,
+			RemoteAddr: dev.RemoteAddr,
+			Legacy:     dev.Origin == "" && dev.Name == "" && dev.PairedAt.IsZero(),
+		}
+		if !dev.PairedAt.IsZero() {
+			ts := dev.PairedAt.UTC()
+			item.PairedAt = &ts
+		}
+		if !dev.LastSeenAt.IsZero() {
+			ts := dev.LastSeenAt.UTC()
+			item.LastSeenAt = &ts
+		}
+		devices = append(devices, item)
+	}
 	return ComputeSharingStatus{
 		Enabled:            s.config.Enabled,
 		DocumentProcessing: s.config.DocumentProcessing && s.config.DocumentModel.valid(),
 		DocumentModelID:    modelID,
 		TextInference:      s.config.TextInference && len(textIDs) > 0,
 		TextModelIDs:       textIDs,
-		PairedNodes:        len(s.config.Credentials),
+		PairedNodes:        len(devices),
+		PairedDevices:      devices,
 	}
 }
 
@@ -198,15 +309,52 @@ func (s *ComputeSharing) UpdateSharing(
 		cfg.TextInference = false
 	}
 	if revoke {
+		cfg.PairedDevices = nil
 		cfg.Credentials = nil
+	} else {
+		syncSharingCredentials(&cfg)
 	}
 	if err := writeComputeConfig(s.path, cfg); err != nil {
 		return err
 	}
 	s.config = cfg
+	if revoke {
+		s.lastSeenPersisted = make(map[string]time.Time)
+	}
 	if !cfg.Enabled || revoke {
 		s.pendingHash = ""
 	}
+	return nil
+}
+
+func (s *ComputeSharing) RevokeDevice(id string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return ErrPairedDeviceNotFound
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	index := -1
+	for i, dev := range s.config.PairedDevices {
+		if dev.ID == id {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		return ErrPairedDeviceNotFound
+	}
+	cfg := s.config
+	next := make([]pairedComputeCredential, 0, len(cfg.PairedDevices)-1)
+	next = append(next, cfg.PairedDevices[:index]...)
+	next = append(next, cfg.PairedDevices[index+1:]...)
+	cfg.PairedDevices = next
+	syncSharingCredentials(&cfg)
+	if err := writeComputeConfig(s.path, cfg); err != nil {
+		return err
+	}
+	s.config = cfg
+	delete(s.lastSeenPersisted, id)
 	return nil
 }
 
@@ -307,7 +455,7 @@ func (s *ComputeSharing) IssuePairingCode(ctx context.Context, origin string) (C
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.config.Enabled || len(s.config.Credentials) >= maxSharedNodes {
+	if !s.config.Enabled || len(s.config.PairedDevices) >= maxSharedNodes {
 		return ComputePairingCode{}, status.Error(codes.FailedPrecondition, "enable sharing and ensure there is room for another pairing")
 	}
 	s.pendingHash = computeSecretHash(ticket)
@@ -351,18 +499,102 @@ func (s *ComputeSharing) authorizeCapabilities(ctx context.Context, allowPairing
 		subtle.ConstantTimeCompare([]byte(hash), []byte(s.pendingHash)) == 1 {
 		return nil
 	}
-	for _, credential := range s.config.Credentials {
-		if subtle.ConstantTimeCompare([]byte(hash), []byte(credential)) == 1 && !isComputePairing(ctx) {
+	for i := range s.config.PairedDevices {
+		dev := &s.config.PairedDevices[i]
+		if subtle.ConstantTimeCompare([]byte(hash), []byte(dev.Hash)) == 1 && !isComputePairing(ctx) {
 			if documentProcessing && (!s.config.DocumentProcessing || !s.config.DocumentModel.valid()) {
 				return status.Error(codes.PermissionDenied, "document processing sharing is disabled")
 			}
 			if textInference && (!s.config.TextInference || len(s.config.TextModels) == 0) {
 				return status.Error(codes.PermissionDenied, "text inference sharing is disabled")
 			}
+			now := time.Now().UTC()
+			addrChanged := false
+			if dev.RemoteAddr == "" {
+				if addr := extractClientRemoteAddr(ctx); addr != "" {
+					dev.RemoteAddr = addr
+					addrChanged = true
+				}
+			}
+			dev.LastSeenAt = now
+			if s.lastSeenPersisted == nil {
+				s.lastSeenPersisted = make(map[string]time.Time)
+			}
+			if addrChanged || now.Sub(s.lastSeenPersisted[dev.ID]) >= computeLastSeenPersistGap {
+				if err := writeComputeConfig(s.path, s.config); err == nil {
+					s.lastSeenPersisted[dev.ID] = now
+				}
+			}
 			return nil
 		}
 	}
 	return status.Error(codes.Unauthenticated, "DocReader credential rejected")
+}
+
+func sanitizeClientOrigin(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || len(raw) > maxClientOriginLen {
+		return ""
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return ""
+	}
+	return strings.ToLower(parsed.Scheme) + "://" + strings.ToLower(parsed.Host)
+}
+
+func sanitizeClientName(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	var b strings.Builder
+	for _, r := range raw {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		if b.Len()+len(string(r)) > maxClientNameLen {
+			break
+		}
+		b.WriteRune(r)
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func extractClientRemoteAddr(ctx context.Context) string {
+	if md, ok := metadata.FromIncomingContext(ctx); ok {
+		for _, header := range []string{"x-forwarded-for", "x-real-ip"} {
+			if vals := md.Get(header); len(vals) > 0 {
+				candidate := strings.TrimSpace(strings.Split(vals[0], ",")[0])
+				if host, _, err := net.SplitHostPort(candidate); err == nil && host != "" {
+					candidate = host
+				}
+				candidate = sanitizeClientName(candidate)
+				if candidate != "" && len(candidate) <= maxRemoteAddrLen {
+					return candidate
+				}
+			}
+		}
+	}
+	if p, ok := peer.FromContext(ctx); ok && p != nil && p.Addr != nil {
+		addr := strings.TrimSpace(p.Addr.String())
+		if host, _, err := net.SplitHostPort(addr); err == nil && host != "" {
+			addr = host
+		}
+		addr = sanitizeClientName(addr)
+		if addr != "" && len(addr) <= maxRemoteAddrLen {
+			return addr
+		}
+	}
+	return ""
+}
+
+func metadataFirstValue(ctx context.Context, key string) string {
+	vals := metadata.ValueFromIncomingContext(ctx, key)
+	if len(vals) == 0 {
+		return ""
+	}
+	return vals[0]
 }
 
 func isComputePairing(ctx context.Context) bool {
@@ -382,20 +614,63 @@ func (s *ComputeSharing) redeem(ctx context.Context) (string, error) {
 		subtle.ConstantTimeCompare([]byte(computeSecretHash(strings.TrimPrefix(token[0], "Bearer "))), []byte(s.pendingHash)) != 1 {
 		return "", status.Error(codes.Unauthenticated, "access code expired or already used")
 	}
-	if len(s.config.Credentials) >= maxSharedNodes {
+	clientOrigin := sanitizeClientOrigin(metadataFirstValue(ctx, computeClientOriginHeader))
+	clientName := sanitizeClientName(metadataFirstValue(ctx, computeClientNameHeader))
+	remoteAddr := extractClientRemoteAddr(ctx)
+	hash := computeSecretHash(secret)
+	now := time.Now().UTC()
+	entry := pairedComputeCredential{
+		ID:         deviceIDFromHash(hash),
+		Hash:       hash,
+		Origin:     clientOrigin,
+		Name:       clientName,
+		RemoteAddr: remoteAddr,
+		PairedAt:   now,
+		LastSeenAt: now,
+	}
+
+	replaceIdx := -1
+	if clientOrigin != "" {
+		for i, existing := range s.config.PairedDevices {
+			if existing.Origin == clientOrigin {
+				replaceIdx = i
+				break
+			}
+		}
+	}
+	if replaceIdx < 0 && len(s.config.PairedDevices) >= maxSharedNodes {
 		return "", status.Error(codes.ResourceExhausted, "paired node limit reached")
 	}
 	cfg := s.config
-	cfg.Credentials = append(append([]string(nil), cfg.Credentials...), computeSecretHash(secret))
+	devices := append([]pairedComputeCredential(nil), cfg.PairedDevices...)
+	if replaceIdx >= 0 {
+		oldID := devices[replaceIdx].ID
+		devices[replaceIdx] = entry
+		if oldID != entry.ID {
+			delete(s.lastSeenPersisted, oldID)
+		}
+	} else {
+		devices = append(devices, entry)
+	}
+	cfg.PairedDevices = devices
+	syncSharingCredentials(&cfg)
 	if err := writeComputeConfig(s.path, cfg); err != nil {
 		return "", status.Error(codes.Internal, "could not save DocReader authorization")
 	}
 	s.config = cfg
+	if s.lastSeenPersisted == nil {
+		s.lastSeenPersisted = make(map[string]time.Time)
+	}
+	s.lastSeenPersisted[entry.ID] = now
 	s.pendingHash = ""
 	return secret, nil
 }
 
 func (r *ComputeRouter) PairNode(ctx context.Context, code string, revision uint64, enableIfEmpty bool) (ComputeNodeInfo, error) {
+	return r.PairNodeWithClient(ctx, code, revision, enableIfEmpty, "")
+}
+
+func (r *ComputeRouter) PairNodeWithClient(ctx context.Context, code string, revision uint64, enableIfEmpty bool, clientOrigin string) (ComputeNodeInfo, error) {
 	cfg := r.snapshot()
 	if cfg.Revision != revision {
 		return ComputeNodeInfo{}, ErrComputeRoutingConflict
@@ -442,7 +717,16 @@ func (r *ComputeRouter) PairNode(ctx context.Context, code string, revision uint
 	defer reader.Close()
 	ctx, cancel := context.WithTimeout(ctx, ComputeProbeTimeout)
 	defer cancel()
-	pairCtx := metadata.AppendToOutgoingContext(ctx, computePairingHeader, "1")
+	pairMD := []string{computePairingHeader, "1"}
+	if normalizedOrigin := sanitizeClientOrigin(clientOrigin); normalizedOrigin != "" {
+		pairMD = append(pairMD, computeClientOriginHeader, normalizedOrigin)
+	}
+	if hostname, hostErr := os.Hostname(); hostErr == nil {
+		if sanitizedName := sanitizeClientName(hostname); sanitizedName != "" {
+			pairMD = append(pairMD, computeClientNameHeader, sanitizedName)
+		}
+	}
+	pairCtx := metadata.AppendToOutgoingContext(ctx, pairMD...)
 	var headers metadata.MD
 	version, err := reader.client.GetInfo(pairCtx, &proto.GetInfoRequest{}, grpc.Header(&headers))
 	if err != nil {

@@ -259,6 +259,26 @@
             </div>
           </div>
           <p v-if="sharingDirty" class="muted">{{ t('system.docReaderRouting.codeNeedsSave') }}</p>
+          <ul v-if="pairedDevices.length" class="paired-device-list">
+            <li v-for="device in pairedDevices" :key="device.id" class="paired-device-item">
+              <div class="paired-device-main">
+                <div class="paired-device-title">
+                  <span class="paired-device-label">{{ pairedDeviceTitle(device) }}</span>
+                  <span v-if="device.origin && device.name" class="cap-tag">{{ device.name }}</span>
+                </div>
+                <p v-if="pairedDeviceMeta(device)" class="muted paired-device-meta">
+                  {{ pairedDeviceMeta(device) }}
+                </p>
+              </div>
+              <t-popconfirm :content="t('system.docReaderRouting.disconnectDeviceConfirm')"
+                @confirm="revokeDevice(device)">
+                <t-button variant="text" theme="danger" size="small"
+                  :loading="revokingDeviceId === device.id" :disabled="busy || sharingDirty">
+                  {{ t('system.docReaderRouting.disconnectDevice') }}
+                </t-button>
+              </t-popconfirm>
+            </li>
+          </ul>
           <div v-if="issued" class="issued-code">
             <p>{{ t('system.docReaderRouting.validUntil', { time: new Date(issued.expires_at).toLocaleTimeString() }) }}</p>
             <t-textarea :value="issued.code" readonly :autosize="{ minRows: 2, maxRows: 4 }" spellcheck="false" />
@@ -287,7 +307,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
-import { get, post, put } from '@/utils/request'
+import { del, get, post, put } from '@/utils/request'
 import { listModels, type ModelConfig } from '@/api/model'
 
 interface TextModelInfo {
@@ -320,9 +340,20 @@ interface ProbeResult {
   text_models?: TextModelInfo[]
 }
 
+interface PairedDevice {
+  id: string
+  origin?: string
+  name?: string
+  remote_addr?: string
+  paired_at?: string
+  last_seen_at?: string
+  legacy?: boolean
+}
+
 interface Sharing {
   enabled: boolean
   paired_nodes: number
+  paired_devices?: PairedDevice[]
   document_processing?: boolean
   document_model_id?: string
   text_inference?: boolean
@@ -368,10 +399,12 @@ const pairing = ref(false)
 const savingSharing = ref(false)
 const issuing = ref(false)
 const revoking = ref(false)
+const revokingDeviceId = ref('')
 const loadingVisionModels = ref(false)
 const loadingChatModels = ref(false)
 const busy = computed(() => loading.value || saving.value || pairing.value || savingSharing.value ||
-  issuing.value || revoking.value || loadingVisionModels.value || loadingChatModels.value)
+  issuing.value || revoking.value || Boolean(revokingDeviceId.value) ||
+  loadingVisionModels.value || loadingChatModels.value)
 const loadError = ref('')
 const actionError = ref('')
 const activeSection = ref<'use' | 'share'>('use')
@@ -417,6 +450,7 @@ const canSaveSharing = computed(() => {
   return true
 })
 const canIssueCode = computed(() => Boolean(sharing.value?.enabled && !sharingDirty.value && !busy.value))
+const pairedDevices = computed(() => sharing.value?.paired_devices ?? [])
 const visionModelOptions = computed(() => {
   const options: Array<{ label: string; value: string; disabled?: boolean }> = visionModels.value
     .filter(model => model.id)
@@ -509,6 +543,46 @@ function nodeLabel(node: ComputeNodeConfig) {
   } catch {
     return node.origin
   }
+}
+
+function formatDeviceTime(value?: string) {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleString()
+}
+
+function pairedDeviceTitle(device: PairedDevice) {
+  if (device.origin) {
+    try {
+      return new URL(device.origin).host
+    } catch {
+      return device.origin
+    }
+  }
+  if (device.name) return device.name
+  if (device.remote_addr) return device.remote_addr
+  return t('system.docReaderRouting.legacyDevice')
+}
+
+function pairedDeviceMeta(device: PairedDevice) {
+  const parts: string[] = []
+  const title = pairedDeviceTitle(device)
+  if (device.remote_addr && !title.includes(device.remote_addr)) {
+    parts.push(`IP ${device.remote_addr}`)
+  }
+  const pairedAt = formatDeviceTime(device.paired_at)
+  if (pairedAt) {
+    parts.push(t('system.docReaderRouting.devicePairedAt', { time: pairedAt }))
+  }
+  const lastSeenAt = formatDeviceTime(device.last_seen_at)
+  if (lastSeenAt && lastSeenAt !== pairedAt) {
+    parts.push(t('system.docReaderRouting.deviceLastSeenAt', { time: lastSeenAt }))
+  }
+  if (device.legacy && parts.length === 0) {
+    parts.push(device.id)
+  }
+  return parts.join(' · ')
 }
 
 function statusOf(origin: string): NodeStatus {
@@ -665,6 +739,7 @@ async function pair() {
       code,
       revision: saved.value.revision,
       enable_if_empty: true,
+      client_origin: window.location.origin,
     })
     setRoutingConfig(result.config)
     probeInfo.value = { ...probeInfo.value, [result.node.origin]: result.node }
@@ -802,6 +877,21 @@ async function revokeAll() {
     actionError.value = describeError(error)
   } finally {
     revoking.value = false
+  }
+}
+
+async function revokeDevice(device: PairedDevice) {
+  if (!device.id || sharingDirty.value || busy.value) return
+  revokingDeviceId.value = device.id
+  actionError.value = ''
+  try {
+    const result = await del<{ sharing: Sharing }>(`${sharingEndpoint}/devices/${encodeURIComponent(device.id)}`)
+    setSharing(result.sharing)
+    MessagePlugin.success(t('system.docReaderRouting.deviceRevoked'))
+  } catch (error) {
+    actionError.value = describeError(error)
+  } finally {
+    revokingDeviceId.value = ''
   }
 }
 
@@ -949,6 +1039,21 @@ onMounted(load)
 }
 .access-code-head h4 { margin: 0; }
 .access-code-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.paired-device-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.paired-device-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--td-component-border);
+  border-radius: var(--app-radius-md);
+  background: var(--td-bg-color-secondarycontainer);
+}
+.paired-device-main { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.paired-device-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.paired-device-label { font-weight: 600; overflow-wrap: anywhere; }
+.paired-device-meta { font-size: var(--app-text-xs); overflow-wrap: anywhere; }
 .issued-code { display: grid; gap: 8px; }
 .issued-code p { margin: 0; color: var(--td-text-color-secondary); font-size: var(--app-text-sm); }
 

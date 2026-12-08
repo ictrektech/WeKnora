@@ -86,12 +86,17 @@ func (h *SystemHandler) PairDocReaderNode(c *gin.Context) {
 		Code          string `json:"code"`
 		Revision      uint64 `json:"revision"`
 		EnableIfEmpty bool   `json:"enable_if_empty"`
+		ClientOrigin  string `json:"client_origin"`
 	}
 	if c.ShouldBindJSON(&req) != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid DocReader access code request"})
 		return
 	}
-	info, err := router.PairNode(c.Request.Context(), req.Code, req.Revision, req.EnableIfEmpty)
+	clientOrigin := strings.TrimSpace(req.ClientOrigin)
+	if clientOrigin == "" {
+		clientOrigin = strings.TrimSpace(c.GetHeader("Origin"))
+	}
+	info, err := router.PairNodeWithClient(c.Request.Context(), req.Code, req.Revision, req.EnableIfEmpty, clientOrigin)
 	switch {
 	case errors.Is(err, docparser.ErrInvalidComputeRouting):
 		c.JSON(http.StatusBadRequest, gin.H{"message": err.Error()})
@@ -240,5 +245,25 @@ func (h *SystemHandler) IssueDocReaderPairingCode(c *gin.Context) {
 		c.JSON(http.StatusBadGateway, gin.H{"message": "Could not inspect the local VOS HTTPS gateway"})
 	default:
 		c.JSON(http.StatusOK, code)
+	}
+}
+
+func (h *SystemHandler) RevokeDocReaderPairedDevice(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	sharing := h.docReaderSharing()
+	if sharing == nil {
+		c.JSON(http.StatusNotFound, gin.H{"message": "DocReader sharing is unavailable"})
+		return
+	}
+	deviceID := strings.TrimSpace(c.Param("id"))
+	err := sharing.RevokeDevice(deviceID)
+	switch {
+	case errors.Is(err, docparser.ErrPairedDeviceNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"message": "Paired device not found"})
+	case err != nil:
+		logger.Errorf(c.Request.Context(), "Could not revoke DocReader paired device: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Could not disconnect paired device"})
+	default:
+		c.JSON(http.StatusOK, gin.H{"available": true, "sharing": sharing.Status()})
 	}
 }

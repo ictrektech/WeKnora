@@ -350,6 +350,7 @@ func RegisterSystemAdminRoutes(
 		adminRoutes.GET("/docreader-sharing", handler.GetDocReaderSharing)
 		adminRoutes.PUT("/docreader-sharing", handler.UpdateDocReaderSharing)
 		adminRoutes.POST("/docreader-sharing/code", handler.IssueDocReaderPairingCode)
+		adminRoutes.DELETE("/docreader-sharing/devices/:id", handler.RevokeDocReaderPairedDevice)
 
 		// P1: platform-wide system settings (DB-backed runtime tunables).
 		// Reads return raw model rows / arrays (no `gin.H{"data":...}`
