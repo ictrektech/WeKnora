@@ -48,9 +48,9 @@ x-hybrag-docreader-base:
     DOCREADER_PDF_RENDER_DPI: ${DOCREADER_PDF_RENDER_DPI:-200}
     DOCREADER_PDF_JPEG_QUALITY: ${DOCREADER_PDF_JPEG_QUALITY:-90}
     GRPC_TLS_ENABLED: ${GRPC_TLS_ENABLED:-false}
-    GRPC_AUTH_TOKEN: ${GRPC_AUTH_TOKEN:-}
-  volumes: &id018
-  - ${VOS_APP_STORAGE_PATH}/docreader:/tmp/docreader
+    GRPC_AUTH_TOKEN: ${GRPC_AUTH_TOKEN:-hybrag-docreader-${VOS_REDIS_PASSWORD:-token}}
+  tmpfs: &id018
+  - /tmp:rw,nosuid,nodev,size=1g,mode=1777
   healthcheck: &id019
     test:
     - CMD
@@ -80,6 +80,7 @@ x-hybrag-app-env: &id001
   REDIS_PREFIX: ${REDIS_PREFIX:-stream:}
   DOCREADER_ADDR: hybrag-docreader:50051
   DOCREADER_TRANSPORT: grpc
+  GRPC_AUTH_TOKEN: ${GRPC_AUTH_TOKEN:-hybrag-docreader-${VOS_REDIS_PASSWORD:-token}}
   HYBRAG_DOCREADER_ROUTING_PATH: /data/docreader-routing.json
   HYBRAG_DOCREADER_SHARE_GATEWAY: ${VOS_HOST_GW_IP:-172.17.0.1}:${VOS_API_GW_PORT_EXTERNAL:-1180}
   OLLAMA_BASE_URL: ${HYBRAG_V_ROUTER_URL:-http://v-scheduler:8080}
@@ -291,6 +292,7 @@ services:
       REDIS_PREFIX: ${REDIS_PREFIX:-stream:}
       DOCREADER_ADDR: hybrag-docreader:50051
       DOCREADER_TRANSPORT: grpc
+      GRPC_AUTH_TOKEN: ${GRPC_AUTH_TOKEN:-hybrag-docreader-${VOS_REDIS_PASSWORD:-token}}
       HYBRAG_DOCREADER_ROUTING_PATH: /data/docreader-routing.json
       HYBRAG_DOCREADER_SHARE_GATEWAY: ${VOS_HOST_GW_IP:-172.17.0.1}:${VOS_API_GW_PORT_EXTERNAL:-1180}
       OLLAMA_BASE_URL: ${HYBRAG_V_ROUTER_URL:-http://v-scheduler:8080}
@@ -370,7 +372,7 @@ services:
     networks: *id015
     expose: *id016
     environment: *id017
-    volumes: *id018
+    tmpfs: *id018
     healthcheck: *id019
     profiles:
     - amd
@@ -416,6 +418,7 @@ services:
       REDIS_PREFIX: ${REDIS_PREFIX:-stream:}
       DOCREADER_ADDR: hybrag-docreader:50051
       DOCREADER_TRANSPORT: grpc
+      GRPC_AUTH_TOKEN: ${GRPC_AUTH_TOKEN:-hybrag-docreader-${VOS_REDIS_PASSWORD:-token}}
       HYBRAG_DOCREADER_ROUTING_PATH: /data/docreader-routing.json
       HYBRAG_DOCREADER_SHARE_GATEWAY: ${VOS_HOST_GW_IP:-172.17.0.1}:${VOS_API_GW_PORT_EXTERNAL:-1180}
       OLLAMA_BASE_URL: ${HYBRAG_V_ROUTER_URL:-http://v-scheduler:8080}
@@ -495,7 +498,7 @@ services:
     networks: *id015
     expose: *id016
     environment: *id017
-    volumes: *id018
+    tmpfs: *id018
     healthcheck: *id019
     profiles:
     - arm
