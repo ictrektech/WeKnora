@@ -17,6 +17,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/models/rerank"
 	"github.com/Tencent/WeKnora/internal/models/utils/ollama"
 	"github.com/Tencent/WeKnora/internal/models/vlm"
+	"github.com/Tencent/WeKnora/internal/schedulergateway"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/Tencent/WeKnora/internal/utils"
@@ -323,6 +324,15 @@ func (s *modelService) GetModelByID(ctx context.Context, id string) (*types.Mode
 	if model.Status == types.ModelStatusDownloadFailed {
 		logger.Error(ctx, "Model download failed")
 		return nil, errors.New("model download failed")
+	}
+
+	if model.Status == types.ModelStatusUnavailable {
+		logger.Warnf(ctx, "Model is unavailable in V-Scheduler: id=%s name=%s", model.ID, model.Name)
+		return nil, &schedulergateway.ModelUnavailableError{
+			ModelID:   model.ID,
+			ModelName: model.Name,
+			ModelType: model.Type,
+		}
 	}
 
 	logger.Error(ctx, "Model status is abnormal")

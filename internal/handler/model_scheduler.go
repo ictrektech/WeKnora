@@ -52,3 +52,49 @@ func (h *ModelHandler) ListSchedulerModels(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": ids, "enabled": true, "base_url": baseURL})
 }
+
+// SyncSchedulerModels reconciles built-in V-Scheduler model rows against the
+// live /v1/models catalog so newly downloaded models become active immediately
+// and missing models are marked unavailable without deleting historical rows.
+func (h *ModelHandler) SyncSchedulerModels(c *gin.Context) {
+	if schedulergateway.Backend() != "scheduler" {
+		c.JSON(http.StatusOK, gin.H{
+			"success": true,
+			"enabled": false,
+			"data":    schedulergateway.SyncResult{},
+		})
+		return
+	}
+	reconciler := schedulergateway.DefaultReconciler()
+	if reconciler == nil {
+		c.JSON(http.StatusOK, gin.H{
+			"success": true,
+			"enabled": true,
+			"data":    schedulergateway.SyncResult{},
+		})
+		return
+	}
+	result, err := reconciler.SyncNow(c.Request.Context())
+	if err != nil {
+		if translated, ok := schedulergateway.TranslateError(err, "", ""); ok {
+			c.JSON(http.StatusServiceUnavailable, gin.H{
+				"success":    false,
+				"message":    translated.MessageZh,
+				"error_code": translated.Code,
+				"raw_error":  translated.RawError,
+			})
+			return
+		}
+		c.JSON(http.StatusServiceUnavailable, gin.H{
+			"success":   false,
+			"message":   "无法连接 V-Scheduler 模型目录，请检查网关绑定与服务状态后重试。",
+			"raw_error": err.Error(),
+		})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"enabled": true,
+		"data":    result,
+	})
+}

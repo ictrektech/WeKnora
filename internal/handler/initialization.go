@@ -30,6 +30,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/models/rerank"
 	"github.com/Tencent/WeKnora/internal/models/utils/ollama"
 	"github.com/Tencent/WeKnora/internal/models/vlm"
+	"github.com/Tencent/WeKnora/internal/schedulergateway"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/Tencent/WeKnora/internal/utils"
@@ -2239,9 +2240,17 @@ func (h *InitializationHandler) TestEmbeddingModel(c *gin.Context) {
 	vec, err := emb.Embed(ctx, "hello")
 	if err != nil {
 		logger.Error(ctx, "Failed to call embedder", err)
+		data := gin.H{`available`: false, `message`: fmt.Sprintf("调用Embedding失败: %v", err), `dimension`: 0}
+		if translated, ok := schedulergateway.TranslateError(err, req.ModelName, types.ModelTypeEmbedding); ok {
+			data["message"] = translated.MessageZh
+			data["message_en"] = translated.MessageEn
+			data["error_code"] = translated.Code
+			data["model_name"] = translated.ModelName
+			data["raw_error"] = translated.RawError
+		}
 		c.JSON(http.StatusOK, gin.H{
 			"success": true,
-			"data":    gin.H{`available`: false, `message`: fmt.Sprintf("调用Embedding失败: %v", err), `dimension`: 0},
+			"data":    data,
 		})
 		return
 	}
@@ -2328,6 +2337,9 @@ func (h *InitializationHandler) checkChatModelConnection(
 			!isAuthFailureBody(httpErr.Body) {
 			return true, "连接正常，模型可用"
 		}
+		if translated, ok := schedulergateway.TranslateError(err, model.Name, model.Type); ok {
+			return false, translated.MessageZh
+		}
 		errMsg := err.Error()
 		// For every other failure mode we surface a human-readable hint
 		// AND the upstream error verbatim. Swallowing the underlying
@@ -2353,6 +2365,9 @@ func (h *InitializationHandler) checkRerankModelConnection(
 
 	results, err := reranker.Rerank(ctx, "ping", []string{"pong"})
 	if err != nil {
+		if translated, ok := schedulergateway.TranslateError(err, model.Name, types.ModelTypeRerank); ok {
+			return false, translated.MessageZh
+		}
 		return false, fmt.Sprintf("重排测试失败: %v", err)
 	}
 	if len(results) > 0 {

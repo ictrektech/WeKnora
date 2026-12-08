@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/models/embedding"
 	"github.com/Tencent/WeKnora/internal/models/imageprep"
 	"github.com/Tencent/WeKnora/internal/models/rerank"
+	"github.com/Tencent/WeKnora/internal/schedulergateway"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	secutils "github.com/Tencent/WeKnora/internal/utils"
@@ -372,6 +374,8 @@ func (h *ModelHandler) ListModels(c *gin.Context) {
 		return
 	}
 
+	schedulergateway.DefaultReconciler().SyncIfStale(ctx)
+
 	models, err := h.service.ListModels(ctx)
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, nil)
@@ -507,7 +511,19 @@ func writeModelDebugResult(c *gin.Context, started time.Time, request gin.H, res
 		"observations": observations,
 	}
 	if callErr != nil {
-		data["error"] = callErr.Error()
+		modelName, _ := request["model_name"].(string)
+		modelTypeStr, _ := request["model_type"].(string)
+		if translated, ok := schedulergateway.TranslateError(callErr, modelName, types.ModelType(modelTypeStr)); ok {
+			data["error"] = translated.MessageZh
+			data["error_en"] = translated.MessageEn
+			data["error_action"] = translated.ActionZh
+			data["error_action_en"] = translated.ActionEn
+			data["error_code"] = translated.Code
+			data["model_name"] = translated.ModelName
+			data["raw_error"] = translated.RawError
+		} else {
+			data["error"] = callErr.Error()
+		}
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": data})
 }
@@ -580,6 +596,15 @@ func (h *ModelHandler) DebugModel(c *gin.Context) {
 	if err != nil {
 		if err == service.ErrModelNotFound {
 			c.Error(errors.NewNotFoundError("Model not found"))
+			return
+		}
+		var unavail *schedulergateway.ModelUnavailableError
+		if stderrors.As(err, &unavail) {
+			writeModelDebugResult(c, started, gin.H{
+				"model_id":   unavail.ModelID,
+				"model_name": unavail.ModelName,
+				"model_type": string(unavail.ModelType),
+			}, nil, unavail, gin.H{})
 			return
 		}
 		c.Error(errors.NewInternalServerError(err.Error()))

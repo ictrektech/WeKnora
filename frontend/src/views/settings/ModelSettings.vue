@@ -27,6 +27,19 @@
         </div>
         <div class="model-header-actions">
           <t-button
+            v-if="hasUnavailableModels"
+            type="button"
+            theme="default"
+            variant="text"
+            size="small"
+            class="model-header-action"
+            :loading="recheckingScheduler"
+            @click="recheckSchedulerModels"
+          >
+            <template #icon><t-icon name="refresh" /></template>
+            {{ $t('modelSettings.actions.recheckScheduler') }}
+          </t-button>
+          <t-button
             v-if="authStore.isSystemAdmin"
             type="button"
             theme="default"
@@ -92,6 +105,7 @@
             `model-card--${model._modelType}`,
             {
               'model-card--builtin': model.isBuiltin,
+              'model-card--unavailable': model.status === 'unavailable',
               'model-card--clickable': isModelCardClickable(model),
             },
           ]" :role="isModelCardClickable(model) ? 'button' : undefined"
@@ -104,6 +118,33 @@
             <div class="model-card__body">
               <div class="model-card__header">
                 <h3 class="model-card__title" :title="modelDisplayName(model)">{{ modelDisplayName(model) }}</h3>
+                <t-tag
+                  v-if="model.status === 'unavailable'"
+                  size="small"
+                  theme="warning"
+                  variant="light"
+                  class="model-card__status-tag"
+                >
+                  {{ $t('modelSettings.status.unavailable') }}
+                </t-tag>
+                <t-tag
+                  v-else-if="model.status === 'downloading'"
+                  size="small"
+                  theme="primary"
+                  variant="light"
+                  class="model-card__status-tag"
+                >
+                  {{ $t('modelSettings.status.downloading') }}
+                </t-tag>
+                <t-tag
+                  v-else-if="model.status === 'download_failed'"
+                  size="small"
+                  theme="danger"
+                  variant="light"
+                  class="model-card__status-tag"
+                >
+                  {{ $t('modelSettings.status.downloadFailed') }}
+                </t-tag>
                 <span v-if="model.isBuiltin" class="model-card__lock" :title="$t('modelSettings.builtinTag')"
                   :aria-label="$t('modelSettings.builtinTag')">
                   <t-icon :name="authStore.isSystemAdmin ? 'edit-1' : 'lock-on'" />
@@ -165,6 +206,18 @@
                   </span>
                 </template>
               </p>
+              <div v-if="model.status === 'unavailable'" class="model-card__unavailable-notice" @click.stop>
+                <span>{{ $t('modelSettings.status.unavailableHint', { name: extractNativeModelName(model.modelName) }) }}</span>
+                <t-button
+                  theme="primary"
+                  variant="text"
+                  size="small"
+                  :loading="recheckingScheduler"
+                  @click="recheckSchedulerModels"
+                >
+                  {{ $t('modelSettings.actions.recheckScheduler') }}
+                </t-button>
+              </div>
             </div>
           </div>
           <button
@@ -323,6 +376,7 @@ import ModelDebugDrawer from '@/components/ModelDebugDrawer.vue'
 import { isModelHubUrl, pullHubModel } from '@/api/modelHub'
 import {
   listModels,
+  syncSchedulerModels,
   createModel,
   copyModelConfig,
   updateModel as updateModelAPI,
@@ -341,6 +395,7 @@ import {
 } from '@/api/model'
 import { useAuthStore } from '@/stores/auth'
 import { generateCopyDisplayName, modelCopyLabel } from '@/utils/modelCopyName'
+import { extractNativeModelName } from '@/utils/modelError'
 import { useUIStore } from '@/stores/ui'
 import { focusKbEditorSection } from '@/config/contextualGuides'
 import { useChatResourcesStore } from '@/stores/chatResources'
@@ -428,6 +483,7 @@ function convertToLegacyFormat(model: ModelConfig) {
     dimension: model.parameters.embedding_parameters?.dimension,
     supportsDimensionOverride: model.parameters.embedding_parameters?.supports_dimension_override || false,
     isBuiltin: model.is_builtin || false,
+    status: model.status || 'active',
     supportsVision: model.parameters.supports_vision || false,
     desensitizeEnabled: false,
     desensitizeNer: false,
@@ -563,6 +619,26 @@ const emptyHint = computed(() => {
   }
   return map[activeTypeFilter.value as ModelType]
 })
+
+const recheckingScheduler = ref(false)
+const hasUnavailableModels = computed(() =>
+  allModels.value.some((m) => m.status === 'unavailable'),
+)
+
+const recheckSchedulerModels = async () => {
+  if (recheckingScheduler.value) return
+  recheckingScheduler.value = true
+  try {
+    await syncSchedulerModels()
+    await loadModels()
+    MessagePlugin.success(t('modelSettings.status.recheckDone'))
+  } catch (error: any) {
+    console.error('Recheck V-Scheduler models failed:', error)
+    MessagePlugin.warning(error?.message || t('modelSettings.status.recheckFailed'))
+  } finally {
+    recheckingScheduler.value = false
+  }
+}
 
 // 加载模型列表
 const loadModels = async () => {
@@ -1554,5 +1630,42 @@ useAssistantDataChange(() => { void loadModels() }, { areas: ['model'] })
   display: flex;
   justify-content: flex-end;
   margin-top: 20px;
+}
+
+.model-card--unavailable {
+  border-style: dashed;
+  border-color: var(--td-warning-color-4, #f5b971);
+  background: var(--td-warning-color-1, rgba(237, 123, 47, 0.04));
+}
+
+.model-card__status-tag {
+  flex-shrink: 0;
+}
+
+.model-card__unavailable-notice {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: var(--app-radius-sm, 6px);
+  background: var(--td-warning-color-1, rgba(237, 123, 47, 0.08));
+  color: var(--td-warning-color-8, #a75313);
+  font-size: var(--app-text-sm, 12px);
+  line-height: 1.45;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+
+  > span {
+    word-break: break-word;
+    overflow-wrap: anywhere;
+  }
+
+  .t-button {
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding-left: 0;
+    padding-right: 0;
+    height: auto;
+  }
 }
 </style>

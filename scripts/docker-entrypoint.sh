@@ -196,19 +196,23 @@ if backend in {"auto", "scheduler", "model-hub"}:
     legacy_key = os.environ.get("HYBRAG_LEGACY_V_ROUTER_API_KEY") or (key if backend == "model-hub" else "")
     selected_models = {role: os.environ.get("HYBRAG_" + role.upper() + "_MODEL", native) for role, native in (("qa", "qwen3.5:2b"), ("embedding", "bge-m3"), ("rerank", "qllama/bge-reranker-v2-m3:q8_0"))}
     selected_models = {role: model if ":" in model.rsplit("/", 1)[-1] else model + ":latest" for role, model in selected_models.items()}
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+
+    def fetch_published(url_base, token):
+        headers = {"Authorization": "Bearer " + token} if token else {}
+        request = urllib.request.Request(url_base + "/v1/models", headers=headers)
+        with urllib.request.build_opener(NoRedirect).open(request, timeout=10) as response:
+            body = response.read(4194305)
+        if len(body) > 4194304:
+            raise ValueError("catalog response too large")
+        return {row["id"] for row in json.loads(body).get("data", []) if isinstance(row, dict) and row.get("id")}
+
     published = set()
     if backend in {"auto", "model-hub"}:
-        class NoRedirect(urllib.request.HTTPRedirectHandler):
-            def redirect_request(self, *args, **kwargs):
-                return None
-        headers = {"Authorization": "Bearer " + legacy_key} if legacy_key else {}
         try:
-            request = urllib.request.Request(legacy_base + "/v1/models", headers=headers)
-            with urllib.request.build_opener(NoRedirect).open(request, timeout=10) as response:
-                body = response.read(4194305)
-            if len(body) > 4194304:
-                raise ValueError()
-            published = {row["id"] for row in json.loads(body)["data"]}
+            published = fetch_published(legacy_base, legacy_key)
             if backend == "model-hub" and not {"model-hub/" + model for model in selected_models.values()} <= published:
                 raise ValueError()
         except Exception:
@@ -221,6 +225,22 @@ if backend in {"auto", "scheduler", "model-hub"}:
             scheduler_available = True
         except socket.gaierror:
             pass
+    scheduler_published = set()
+    if scheduler_available:
+        scheduler_token = key
+        binding_file = pathlib.Path(os.environ.get("HYBRAG_SCHEDULER_BINDING_FILE", "/data/scheduler-gateway.local.json"))
+        if binding_file.is_file():
+            try:
+                binding_data = json.loads(binding_file.read_text(encoding="utf-8"))
+                if isinstance(binding_data, dict) and isinstance(binding_data.get("token"), str) and binding_data["token"]:
+                    scheduler_token = binding_data["token"]
+            except Exception:
+                pass
+        if scheduler_token:
+            try:
+                scheduler_published = fetch_published(base, scheduler_token)
+            except Exception:
+                scheduler_published = set()
     entries = []
     for target in (["scheduler"] if scheduler_available else []) + (["model-hub"] if backend == "model-hub" or published else []):
         for entry in text.split("  - id: ")[1:]:
@@ -235,6 +255,12 @@ if backend in {"auto", "scheduler", "model-hub"}:
             entry = entry.replace("api_key: EMPTY", "api_key: " + json.dumps(key if target == "scheduler" else legacy_key))
             entry = entry.replace("Model Hub Ollama", "V-Scheduler Ollama" if target == "scheduler" else "Model Hub via V-Router")
             entry = entry.replace(" (model-hub-ollama-" + role + ")", "")
+            if target == "scheduler":
+                if qualified in scheduler_published:
+                    entry = entry.replace("    parameters:\n", "    status: active\n    parameters:\n", 1)
+                else:
+                    entry = entry.replace("is_default: true", "is_default: false")
+                    entry = entry.replace("    parameters:\n", "    status: unavailable\n    parameters:\n", 1)
             if backend == "auto":
                 entry = entry.replace("is_default: true", "is_default: false")
                 if target == "model-hub" and scheduler_available:

@@ -494,7 +494,8 @@ export default {
         }
       }
     },
-    builtinTag: '組み込み'
+    builtinTag: '組み込み',
+    unavailableTag: '未準備'
   },
   modelSettings: {
     title: 'モデル設定',
@@ -508,7 +509,18 @@ export default {
     },
     actions: {
       addModel: 'モデルを追加',
-      debugModel: 'モデルテスト'
+      debugModel: 'モデルテスト',
+      recheckScheduler: '状態を再確認'
+    },
+    status: {
+      unavailable: '未準備',
+      unavailableHint: 'モデル {name} は V-Scheduler に未ダウンロードです。ダウンロード後に「状態を再確認」をクリックしてください。',
+      downloading: '準備中',
+      downloadFailed: '準備失敗',
+      rechecking: 'V-Scheduler モデル状態を確認中...',
+      recheckDone: 'V-Scheduler モデル状態を更新しました',
+      recheckFailed: 'V-Scheduler モデル状態の確認に失敗しました',
+      technicalDetails: '技術的な詳細'
     },
     source: {
       remote: 'リモート',

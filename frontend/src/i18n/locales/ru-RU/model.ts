@@ -326,7 +326,18 @@ export default {
     },
     actions: {
       addModel: 'Добавить модель',
-      debugModel: 'Тест модели'
+      debugModel: 'Тест модели',
+      recheckScheduler: 'Проверить статус'
+    },
+    status: {
+      unavailable: 'Не готова',
+      unavailableHint: 'Модель {name} ещё не загружена в V-Scheduler. Загрузите её там и нажмите «Проверить статус».',
+      downloading: 'Подготовка',
+      downloadFailed: 'Ошибка',
+      rechecking: 'Проверка статуса моделей V-Scheduler...',
+      recheckDone: 'Статус моделей V-Scheduler обновлён',
+      recheckFailed: 'Не удалось проверить статус моделей V-Scheduler',
+      technicalDetails: 'Технические подробности'
     },
     typeShort: {
       chat: 'Чат',
@@ -368,6 +379,7 @@ export default {
     selectModelPlaceholder: 'Выберите модель',
     searchPlaceholder: 'Поиск моделей...',
     builtinTag: 'Built-in',
+    unavailableTag: 'Не готова',
     editor: {
       maxOutputTokensLabel: 'Макс. выходных токенов',
       maxOutputTokensPlaceholder: 'Пусто — значение из каталога',

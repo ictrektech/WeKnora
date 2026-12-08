@@ -229,7 +229,13 @@ func NewRouter(params RouterParams) *gin.Engine {
 		r.DELETE("/api/v1/vnote/document-imports/:id", params.VNoteDocumentHandler.Result)
 	}
 	// 认证中间件
-	gatewayBinding := gin.WrapH(schedulergateway.Handler())
+	gatewayBinding := gin.WrapH(schedulergateway.HandlerWithHook(func() {
+		if r := schedulergateway.DefaultReconciler(); r != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_, _ = r.SyncNow(ctx)
+		}
+	}))
 	r.GET(schedulergateway.Endpoint, gatewayBinding)
 	r.POST(schedulergateway.Endpoint, gatewayBinding)
 	r.Use(middleware.Auth(params.TenantService, params.UserService, params.TenantMemberService, params.TenantAPIKeyService, params.Config))

@@ -326,7 +326,18 @@ export default {
     },
     actions: {
       addModel: '모델 추가',
-      debugModel: '모델 테스트'
+      debugModel: '모델 테스트',
+      recheckScheduler: '상태 다시 확인'
+    },
+    status: {
+      unavailable: '미준비',
+      unavailableHint: '모델 {name}이(가) V-Scheduler에 아직 다운로드되지 않았습니다. 다운로드 후 상태 다시 확인을 클릭하세요.',
+      downloading: '준비 중',
+      downloadFailed: '준비 실패',
+      rechecking: 'V-Scheduler 모델 상태 확인 중...',
+      recheckDone: 'V-Scheduler 모델 상태를 새로고침했습니다',
+      recheckFailed: 'V-Scheduler 모델 상태 확인 실패',
+      technicalDetails: '기술 세부 정보'
     },
     typeShort: {
       chat: '대화',
@@ -368,6 +379,7 @@ export default {
     selectModelPlaceholder: '모델을 선택해주세요',
     searchPlaceholder: '모델 검색...',
     builtinTag: '내장',
+    unavailableTag: '미준비',
     editor: {
       maxOutputTokensLabel: '최대 출력 토큰',
       maxOutputTokensPlaceholder: '비워 두면 카탈로그 기본값',

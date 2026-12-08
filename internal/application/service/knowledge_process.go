@@ -29,6 +29,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/models/asr"
 	"github.com/Tencent/WeKnora/internal/models/chat"
 	"github.com/Tencent/WeKnora/internal/models/embedding"
+	"github.com/Tencent/WeKnora/internal/schedulergateway"
 	"github.com/Tencent/WeKnora/internal/searchutil"
 	"github.com/Tencent/WeKnora/internal/sourceloc"
 	"github.com/Tencent/WeKnora/internal/tracing/langfuse"
@@ -361,7 +362,11 @@ func (s *knowledgeService) failKnowledgeAtEmbedding(
 	}
 
 	knowledge.ParseStatus = types.ParseStatusFailed
-	knowledge.ErrorMessage = fmt.Sprintf("%s: %v", what, cause)
+	if translated, ok := schedulergateway.TranslateError(cause, "", types.ModelTypeEmbedding); ok {
+		knowledge.ErrorMessage = translated.MessageZh
+	} else {
+		knowledge.ErrorMessage = fmt.Sprintf("%s: %v", what, cause)
+	}
 	knowledge.UpdatedAt = time.Now()
 	if err := s.updateKnowledgeUnlessSourceReplaced(ctx, knowledge); err != nil {
 		logger.Errorf(ctx, "failed to persist %q for %s: %v", what, knowledge.ID, err)

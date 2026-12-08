@@ -752,6 +752,7 @@
 <script setup lang="ts">
 import { ref, watch, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { MessagePlugin, DialogPlugin } from 'tdesign-vue-next'
+import { formatModelError } from '@/utils/modelError'
 import {
   checkOllamaModels, checkRemoteModel, testEmbeddingModel, checkRerankModel, checkASRModel, listOllamaModels,
   downloadOllamaModel, getDownloadProgress, checkOllamaStatus, resolveModelCatalog,
@@ -2262,14 +2263,18 @@ const checkRemoteAPI = async () => {
     if (revision !== connectionRevision) return
     remoteChecked.value = true
     remoteAvailable.value = result.available || false
-    remoteMessage.value = result.available
-      ? t('model.editor.connectionSuccess')
-      : result.message || t('model.editor.connectionFailed')
+    if (result.available) {
+      remoteMessage.value = t('model.editor.connectionSuccess')
+    } else {
+      const formatted = formatModelError(result, locale.value, formData.value.modelName, activeModelType.value)
+      remoteMessage.value = formatted.message || t('model.editor.connectionFailed')
+    }
   } catch (error: any) {
     if (revision !== connectionRevision) return
     remoteChecked.value = true
     remoteAvailable.value = false
-    remoteMessage.value = error?.message || t('model.editor.connectionConfigError')
+    const formatted = formatModelError(error?.message || '', locale.value, formData.value.modelName, activeModelType.value)
+    remoteMessage.value = formatted.message || t('model.editor.connectionConfigError')
   } finally {
     if (revision === connectionRevision) checking.value = false
   }

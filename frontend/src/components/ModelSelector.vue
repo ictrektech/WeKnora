@@ -33,6 +33,7 @@
           <span class="model-name">{{ modelDisplayName(model) }}</span>
           <span v-if="model.display_name" class="model-raw-name">{{ model.name }}</span>
           <t-tag v-if="model.is_builtin" size="small" theme="primary">{{ $t('model.builtinTag') }}</t-tag>
+          <t-tag v-if="model.status === 'unavailable'" size="small" theme="warning" variant="light">{{ $t('model.unavailableTag') }}</t-tag>
           <t-tag v-if="isDefaultModelForType(model, modelType)" size="small" theme="success">{{ $t('model.defaultTag') }}</t-tag>
           <span
             v-if="showContextWindow"
@@ -121,10 +122,10 @@ const contextWindowTitle = (tokens?: number) => {
 
 // 外部传入 allModels 时跟着 prop 走；否则用空间级缓存，设置页改完窗口立刻能看见。
 watch(
-  () => [props.allModels, props.modelType, chatResources.allModels] as const,
+  () => [props.allModels, props.modelType, props.selectedModelId, chatResources.allModels] as const,
   ([newModels]) => {
     const source = Array.isArray(newModels) ? newModels : chatResources.allModels
-    models.value = filterModelsByType(source, props.modelType)
+    models.value = filterModelsByType(source, props.modelType, props.selectedModelId)
   },
   { immediate: true },
 )
@@ -143,7 +144,7 @@ const loadModels = async () => {
   loading.value = true
   try {
     await chatResources.ensureModels()
-    models.value = filterModelsByType(chatResources.allModels, props.modelType)
+    models.value = filterModelsByType(chatResources.allModels, props.modelType, props.selectedModelId)
   } catch (error) {
     console.error(t('model.loadFailed'), error)
     MessagePlugin.error(t('model.loadFailed'))

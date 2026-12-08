@@ -205,7 +205,14 @@
               </span>
             </div>
 
-            <p v-if="result.error" class="result-error">{{ result.error }}</p>
+            <div v-if="formattedError" class="result-error-box">
+              <p class="result-error">{{ formattedError.message }}</p>
+              <p v-if="formattedError.action" class="result-error-action">{{ formattedError.action }}</p>
+              <details v-if="formattedError.rawError" class="result-error-details">
+                <summary>{{ $t('modelSettings.status.technicalDetails') }}</summary>
+                <pre class="result-error-raw">{{ formattedError.rawError }}</pre>
+              </details>
+            </div>
 
             <div v-if="similarityResults.length > 0" class="similarity-list">
               <div v-for="(item, rank) in similarityResults" :key="item.index" class="similarity-row">
@@ -243,6 +250,7 @@ import { useI18n } from 'vue-i18n'
 import { copyWithToast } from '@/utils/clipboard'
 import SettingDrawer from '@/components/settings/SettingDrawer.vue'
 import { debugModel, type ModelConfig, type ModelDebugResult } from '@/api/model'
+import { formatModelError } from '@/utils/modelError'
 import { fileSizeVerification } from '@/utils'
 import { useModelProvidersStore } from '@/stores/modelProviders'
 import {
@@ -574,6 +582,16 @@ const copyResult = async () => {
   await copyWithToast(JSON.stringify(result.value, null, 2), 'common.copied')
 }
 
+const formattedError = computed(() => {
+  if (!result.value?.error) return null
+  return formatModelError(
+    result.value,
+    locale.value,
+    selectedModel.value?.name,
+    selectedModel.value?.type,
+  )
+})
+
 onBeforeUnmount(() => {
   if (imagePreview.value) URL.revokeObjectURL(imagePreview.value)
   if (document.activeElement instanceof HTMLElement) {
@@ -889,6 +907,40 @@ onBeforeUnmount(() => {
   background: var(--td-bg-color-secondarycontainer);
   color: var(--td-text-color-primary);
   font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.result-error-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.result-error-action {
+  margin: 0;
+  font-size: var(--app-text-sm);
+  color: var(--td-text-color-secondary);
+  line-height: 1.5;
+}
+
+.result-error-details {
+  font-size: var(--app-text-sm);
+  color: var(--td-text-color-secondary);
+
+  summary {
+    cursor: pointer;
+    user-select: none;
+  }
+}
+
+.result-error-raw {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border-radius: var(--app-radius-sm, 6px);
+  background: var(--td-bg-color-secondarycontainer);
+  color: var(--td-text-color-secondary);
+  font-size: 12px;
   white-space: pre-wrap;
   word-break: break-word;
 }

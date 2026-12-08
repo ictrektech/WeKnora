@@ -241,6 +241,7 @@ var validBuiltinModelStatuses = map[ModelStatus]struct{}{
 	ModelStatusActive:         {},
 	ModelStatusDownloading:    {},
 	ModelStatusDownloadFailed: {},
+	ModelStatusUnavailable:    {},
 }
 
 // validateBuiltinModelEntry returns nil if the entry is loadable, or an
@@ -295,7 +296,7 @@ func validateBuiltinModelEntry(e *BuiltinModelEntry, index int) error {
 	if e.Status != "" {
 		if _, ok := validBuiltinModelStatuses[e.Status]; !ok {
 			return errBuiltinModel(
-				"entry %d (%s) has unknown status %q (expected: active, downloading, download_failed, or empty)",
+				"entry %d (%s) has unknown status %q (expected: active, downloading, download_failed, unavailable, or empty)",
 				index, e.ID, e.Status)
 		}
 	}

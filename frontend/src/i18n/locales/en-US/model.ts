@@ -494,7 +494,8 @@ export default {
         }
       }
     },
-    builtinTag: 'Built-in'
+    builtinTag: 'Built-in',
+    unavailableTag: 'Not Ready'
   },
   modelSettings: {
     title: 'Model Settings',
@@ -508,7 +509,18 @@ export default {
     },
     actions: {
       addModel: 'Add Model',
-      debugModel: 'Model Test'
+      debugModel: 'Model Test',
+      recheckScheduler: 'Recheck Status'
+    },
+    status: {
+      unavailable: 'Not Ready',
+      unavailableHint: 'Model {name} is not downloaded in V-Scheduler yet. Download it there and click Recheck Status.',
+      downloading: 'Preparing',
+      downloadFailed: 'Failed',
+      rechecking: 'Checking V-Scheduler model status...',
+      recheckDone: 'V-Scheduler model status refreshed',
+      recheckFailed: 'Failed to check V-Scheduler model status',
+      technicalDetails: 'Technical details'
     },
     source: {
       remote: 'Remote',

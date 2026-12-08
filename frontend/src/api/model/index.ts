@@ -273,6 +273,12 @@ export interface ModelDebugResult {
   raw_response: unknown
   observations: Record<string, unknown>
   error?: string
+  error_en?: string
+  error_action?: string
+  error_action_en?: string
+  error_code?: string
+  model_name?: string
+  raw_error?: string
 }
 
 export async function debugModel(
@@ -375,4 +381,15 @@ export function getWeKnoraCloudStatus(): Promise<WeKnoraCloudStatusResult> {
 
 export async function listSchedulerModels(): Promise<{ data: string[]; enabled: boolean; base_url?: string }> {
   return await get('/api/v1/models/scheduler') as any
+}
+
+export interface SchedulerSyncResult {
+  checked: number
+  activated?: string[]
+  unavailable?: string[]
+  published: number
+}
+
+export async function syncSchedulerModels(): Promise<{ success: boolean; enabled: boolean; data?: SchedulerSyncResult; message?: string }> {
+  return await post('/api/v1/models/scheduler/sync', {}) as any
 }

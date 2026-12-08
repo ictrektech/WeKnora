@@ -326,7 +326,18 @@ export default {
     },
     actions: {
       addModel: '新增模型',
-      debugModel: '模型測試'
+      debugModel: '模型測試',
+      recheckScheduler: '重新檢查狀態'
+    },
+    status: {
+      unavailable: '未就緒',
+      unavailableHint: '模型 {name} 尚未在 V-Scheduler 中下載，下載完成後點擊「重新檢查狀態」即可使用。',
+      downloading: '準備中',
+      downloadFailed: '準備失敗',
+      rechecking: '正在檢查 V-Scheduler 模型狀態...',
+      recheckDone: '已重新整理 V-Scheduler 模型狀態',
+      recheckFailed: '檢查 V-Scheduler 模型狀態失敗',
+      technicalDetails: '檢視技術詳情'
     },
     typeShort: {
       chat: '對話',
@@ -368,6 +379,7 @@ export default {
     selectModelPlaceholder: '請選擇模型',
     searchPlaceholder: '搜尋模型...',
     builtinTag: '內建',
+    unavailableTag: '未就緒',
     editor: {
       maxOutputTokensLabel: '最大輸出 tokens',
       maxOutputTokensPlaceholder: '留空使用目錄預設',

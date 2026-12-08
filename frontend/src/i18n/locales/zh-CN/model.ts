@@ -326,7 +326,18 @@ export default {
     },
     actions: {
       addModel: '添加模型',
-      debugModel: '模型测试'
+      debugModel: '模型测试',
+      recheckScheduler: '重新检查状态'
+    },
+    status: {
+      unavailable: '未就绪',
+      unavailableHint: '模型 {name} 尚未在 V-Scheduler 中下载，下载完成后点击「重新检查状态」即可使用。',
+      downloading: '准备中',
+      downloadFailed: '准备失败',
+      rechecking: '正在检查 V-Scheduler 模型状态...',
+      recheckDone: '已刷新 V-Scheduler 模型状态',
+      recheckFailed: '检查 V-Scheduler 模型状态失败',
+      technicalDetails: '查看技术详情'
     },
     typeShort: {
       chat: '对话',
@@ -368,6 +379,7 @@ export default {
     selectModelPlaceholder: '请选择模型',
     searchPlaceholder: '搜索模型...',
     builtinTag: '内置',
+    unavailableTag: '未就绪',
     editor: {
       maxOutputTokensLabel: '最大输出 tokens',
       maxOutputTokensPlaceholder: '留空使用目录默认',

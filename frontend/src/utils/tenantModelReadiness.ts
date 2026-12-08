@@ -12,8 +12,9 @@ export interface TenantModelReadiness {
 }
 
 export function evaluateTenantModelReadiness(models: ModelConfig[]): TenantModelReadiness {
-  const chatCount = models.filter((m) => m.type === 'KnowledgeQA').length
-  const embeddingCount = models.filter((m) => m.type === 'Embedding').length
+  const activeModels = models.filter((m) => !m.status || m.status === 'active')
+  const chatCount = activeModels.filter((m) => m.type === 'KnowledgeQA').length
+  const embeddingCount = activeModels.filter((m) => m.type === 'Embedding').length
   const hasChat = chatCount > 0
   const hasEmbedding = embeddingCount > 0
   return {

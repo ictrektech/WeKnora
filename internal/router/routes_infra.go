@@ -21,6 +21,7 @@ func RegisterModelRoutes(
 	{
 		// 获取模型厂商列表 — Viewer+
 		models.GET("/scheduler", g.Viewer(), handler.ListSchedulerModels)
+		models.POST("/scheduler/sync", g.Viewer(), handler.SyncSchedulerModels)
 		models.GET("/providers", g.Viewer(), handler.ListModelProviders)
 		models.GET("/providers/:provider", g.Viewer(), handler.GetModelProvider)
 		// 解析模型的有效接入配置（协议 / 思考等级 / 上下文）— Viewer+

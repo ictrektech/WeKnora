@@ -61,3 +61,15 @@ test('non-VLLM selectors still filter strictly by type', () => {
   const ids = filterModelsByType(fixtures, 'KnowledgeQA').map((m) => m.id)
   assert.deepEqual(ids, ['chat-vision', 'chat-text'])
 })
+
+test('unavailable models are excluded unless explicitly preserved as selectedModelId', () => {
+  const withUnavailable: ModelConfig[] = [
+    ...fixtures,
+    model({ id: 'hybrag-ollama-bge-m3-embedding', type: 'Embedding', status: 'unavailable' }),
+  ]
+  const activeOnly = filterModelsByType(withUnavailable, 'Embedding').map((m) => m.id)
+  assert.ok(!activeOnly.includes('hybrag-ollama-bge-m3-embedding'))
+
+  const preserved = filterModelsByType(withUnavailable, 'Embedding', 'hybrag-ollama-bge-m3-embedding').map((m) => m.id)
+  assert.ok(preserved.includes('hybrag-ollama-bge-m3-embedding'))
+})

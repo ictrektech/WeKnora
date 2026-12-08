@@ -82,10 +82,66 @@ class ModelBackendTests(unittest.TestCase):
         self.assertTrue(all('model-hub' not in model['display_name'] for model in models))
 
     def test_scheduler_never_requests_legacy_router(self):
-        result, config, _, observed = self.legacy_result([], backend='scheduler')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(config['builtin_models']), 4)
-        self.assertEqual(observed, [])
+        observed = []
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                observed.append((self.path, self.headers.get('Authorization')))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps({'data': []}).encode())
+            def log_message(self, *args):
+                pass
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            result, config, _ = self.render(
+                'scheduler',
+                HYBRAG_V_ROUTER_URL='http://127.0.0.1:1',
+                HYBRAG_V_ROUTER_API_KEY='scheduler-key',
+                HYBRAG_LEGACY_V_ROUTER_URL=f'http://127.0.0.1:{server.server_port}',
+                HYBRAG_LEGACY_V_ROUTER_API_KEY='legacy-key',
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(len(config['builtin_models']), 4)
+            self.assertEqual(observed, [])
+            self.assertTrue(all(model['status'] == 'unavailable' for model in config['builtin_models']))
+            self.assertTrue(all(not model['is_default'] for model in config['builtin_models']))
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_scheduler_only_activates_published_models(self):
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps({
+                    'data': [{'id': 'v-scheduler/ollama-qa/qwen3.5:2b'}]
+                }).encode())
+            def log_message(self, *args):
+                pass
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            result, config, _ = self.render(
+                'auto',
+                scheduler_available=True,
+                HYBRAG_V_ROUTER_URL=f'http://127.0.0.1:{server.server_port}',
+                HYBRAG_V_ROUTER_API_KEY='scheduler-key',
+                HYBRAG_LEGACY_V_ROUTER_URL='http://127.0.0.1:1',
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            by_id = {m['id']: m for m in config['builtin_models']}
+            self.assertEqual(by_id['hybrag-ollama-qwen35-2b-qa']['status'], 'active')
+            self.assertEqual(by_id['hybrag-ollama-qwen35-2b-vlm']['status'], 'active')
+            self.assertEqual(by_id['hybrag-ollama-bge-m3-embedding']['status'], 'unavailable')
+            self.assertFalse(by_id['hybrag-ollama-bge-m3-embedding']['is_default'])
+            self.assertEqual(by_id['hybrag-ollama-bge-reranker-v2-m3-rerank']['status'], 'unavailable')
+        finally:
+            server.shutdown()
+            server.server_close()
 
     def test_packaged_profiles_do_not_default_to_legacy_ollama_or_wait_for_it(self):
         compose = yaml.safe_load((ROOT / 'ictrek.app/src/docker-compose.yml').read_text())

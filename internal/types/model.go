@@ -29,6 +29,7 @@ const (
 	ModelStatusActive         ModelStatus = "active"          // Model is active
 	ModelStatusDownloading    ModelStatus = "downloading"     // Model is downloading
 	ModelStatusDownloadFailed ModelStatus = "download_failed" // Model download failed
+	ModelStatusUnavailable    ModelStatus = "unavailable"     // Model is not ready / not published in V-Scheduler
 )
 
 // ModelUsageBinding is a stable API identifier for one configuration field

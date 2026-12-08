@@ -99,9 +99,14 @@ func readStoredBinding(filename string, forRebinding bool) (Binding, error) {
 type Store struct {
 	Filename    string
 	UserinfoURL string
+	OnBound     func()
 }
 
 func Handler() http.Handler {
+	return HandlerWithHook(nil)
+}
+
+func HandlerWithHook(onBound func()) http.Handler {
 	endpoint := os.Getenv("HYBRAG_VOS_OIDC_USERINFO_URL")
 	if endpoint == "" {
 		endpoint = os.Getenv("WEKNORA_VOS_OIDC_USERINFO_URL")
@@ -109,7 +114,7 @@ func Handler() http.Handler {
 	if endpoint == "" {
 		endpoint = "http://172.17.0.1:8105/v1000/oauth2/userinfo"
 	}
-	return &Store{Filename: bindingPath(), UserinfoURL: endpoint}
+	return &Store{Filename: bindingPath(), UserinfoURL: endpoint, OnBound: onBound}
 }
 
 func (store *Store) authorized(request *http.Request) bool {
@@ -194,6 +199,9 @@ func (store *Store) ServeHTTP(writer http.ResponseWriter, request *http.Request)
 			writer.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
+	}
+	if store.OnBound != nil {
+		go store.OnBound()
 	}
 	json.NewEncoder(writer).Encode(map[string]any{"protocol_version": 1, "binding_revision": binding.BindingRevision, "configured": true})
 }
