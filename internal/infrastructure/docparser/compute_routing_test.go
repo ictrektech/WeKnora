@@ -11,7 +11,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Tencent/WeKnora/docreader/proto"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -55,27 +57,30 @@ func TestComputeRoutingWeightedAndOrdered(t *testing.T) {
 	}
 }
 
-func TestComputeRoutingKeepsLocalFallbackLast(t *testing.T) {
+func TestComputeRoutingPreservesLocalOrderAndAllowsLocalFirst(t *testing.T) {
 	const token = "private-node-token"
 	localWeight := 7
 	normalized, err := normalizeComputeConfig(ComputeRoutingConfig{
 		Enabled:  true,
-		Strategy: weightedComputeStrategy,
+		Strategy: localComputeStrategy,
 		Nodes: []ComputeNode{
-			{Origin: ComputeNodeLocal, Weight: localWeight},
-			{Origin: "https://192.0.2.10:443", Token: token, Weight: 3},
+			{Origin: ComputeNodeLocal, Enabled: boolPtr(true), Weight: localWeight},
+			{Origin: "https://192.0.2.10:443", Enabled: boolPtr(true), Token: token, Weight: 3},
 		},
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(normalized.Nodes) != 2 {
-		t.Fatalf("expected remote and local nodes, got %+v", normalized.Nodes)
+		t.Fatalf("expected local and remote nodes, got %+v", normalized.Nodes)
 	}
-	if normalized.Nodes[0].Origin != "https://192.0.2.10:443" ||
-		normalized.Nodes[1].Origin != ComputeNodeLocal ||
-		normalized.Nodes[1].Weight != localWeight {
-		t.Fatalf("local fallback must stay last and keep its weight: %+v", normalized.Nodes)
+	if normalized.Nodes[0].Origin != ComputeNodeLocal ||
+		normalized.Nodes[0].Weight != localWeight ||
+		normalized.Nodes[1].Origin != "https://192.0.2.10:443" {
+		t.Fatalf("explicit local position and weight must be preserved: %+v", normalized.Nodes)
+	}
+	if !normalized.Enabled {
+		t.Fatalf("expected routing enabled when a remote node is enabled")
 	}
 }
 
@@ -92,12 +97,12 @@ func TestComputeRoutingAddsLocalFallbackWhenMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(normalized.Nodes) != 2 || normalized.Nodes[1].Origin != ComputeNodeLocal ||
-		normalized.Nodes[1].Weight != 1 {
-		t.Fatalf("expected an appended local fallback, got %+v", normalized.Nodes)
+		!normalized.Nodes[1].IsEnabled() || normalized.Nodes[1].Weight != 1 {
+		t.Fatalf("expected an appended enabled local fallback, got %+v", normalized.Nodes)
 	}
 }
 
-func TestComputeRoutingDoesNotAddLocalFallbackWhenDisabled(t *testing.T) {
+func TestComputeRoutingMigratesLegacyDisabledToLocalOnly(t *testing.T) {
 	const token = "private-node-token"
 	normalized, err := normalizeComputeConfig(ComputeRoutingConfig{
 		Enabled:  false,
@@ -109,8 +114,53 @@ func TestComputeRoutingDoesNotAddLocalFallbackWhenDisabled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(normalized.Nodes) != 1 || normalized.Nodes[0].Origin == ComputeNodeLocal {
-		t.Fatalf("disabled routing must keep its saved nodes unchanged: %+v", normalized.Nodes)
+	if normalized.Enabled {
+		t.Fatalf("legacy disabled routing must stay disabled at top level")
+	}
+	if len(normalized.Nodes) != 2 ||
+		normalized.Nodes[0].Origin != "https://192.0.2.12:443" || normalized.Nodes[0].IsEnabled() ||
+		normalized.Nodes[1].Origin != ComputeNodeLocal || !normalized.Nodes[1].IsEnabled() {
+		t.Fatalf("legacy disabled routing must keep remote disabled and enable local: %+v", normalized.Nodes)
+	}
+}
+
+func TestComputeRoutingRequiresAtLeastOneEnabledNode(t *testing.T) {
+	_, err := normalizeComputeConfig(ComputeRoutingConfig{
+		Enabled:  true,
+		Strategy: localComputeStrategy,
+		Nodes: []ComputeNode{
+			{Origin: "https://192.0.2.13:443", Enabled: boolPtr(false), Token: "private-node-token", Weight: 1},
+			{Origin: ComputeNodeLocal, Enabled: boolPtr(false), Weight: 1},
+		},
+	}, nil)
+	if !errors.Is(err, ErrInvalidComputeRouting) {
+		t.Fatalf("expected invalid routing error when all nodes disabled, got %v", err)
+	}
+}
+
+func TestComputeRoutingRemoteOnlySkipsDisabledLocalFallback(t *testing.T) {
+	origTimeout, origAttempts, origDelay := computeProbeTimeout, computeProbeMaxAttempts, computeProbeRetryDelay
+	computeProbeTimeout = 100 * time.Millisecond
+	computeProbeMaxAttempts = 1
+	computeProbeRetryDelay = 10 * time.Millisecond
+	t.Cleanup(func() {
+		computeProbeTimeout, computeProbeMaxAttempts, computeProbeRetryDelay = origTimeout, origAttempts, origDelay
+	})
+
+	r, err := NewComputeRouter(&localComputeTestReader{}, filepath.Join(t.TempDir(), "routing.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = r.Save(ComputeRoutingConfig{Enabled: true, Strategy: localComputeStrategy, Nodes: []ComputeNode{
+		{Origin: "https://192.0.2.1:1", Enabled: boolPtr(true), Token: "private-node-token", Weight: 1},
+		{Origin: ComputeNodeLocal, Enabled: boolPtr(false), Weight: 1},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := r.Read(t.Context(), &types.ReadRequest{FileType: "pdf", ParserEngine: "builtin"})
+	if result != nil || status.Code(err) != codes.Unavailable {
+		t.Fatalf("expected unavailable error when local fallback is disabled, got result=%v err=%v", result, err)
 	}
 }
 
@@ -189,6 +239,14 @@ func (r *localComputeTestReader) ListEngines(context.Context, map[string]string)
 }
 
 func TestComputeRoutingSkipsUnavailableNodeBeforeReading(t *testing.T) {
+	origTimeout, origAttempts, origDelay := computeProbeTimeout, computeProbeMaxAttempts, computeProbeRetryDelay
+	computeProbeTimeout = 150 * time.Millisecond
+	computeProbeMaxAttempts = 2
+	computeProbeRetryDelay = 10 * time.Millisecond
+	t.Cleanup(func() {
+		computeProbeTimeout, computeProbeMaxAttempts, computeProbeRetryDelay = origTimeout, origAttempts, origDelay
+	})
+
 	r, err := NewComputeRouter(&localComputeTestReader{}, filepath.Join(t.TempDir(), "routing.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -296,5 +354,77 @@ func TestComputeRouterProbeReusesStoredNodeAuth(t *testing.T) {
 	other := r.hydrateStoredNodeAuth(ComputeNode{Origin: "https://192.0.2.11:443", Weight: 1})
 	if other.Token != "" || other.Fingerprint != "" {
 		t.Fatalf("credentials leaked to another origin: %+v", other)
+	}
+}
+
+type flakyProbeComputeTestServer struct {
+	computeTestServer
+	listCalls atomic.Int32
+	firstWait time.Duration
+}
+
+func (s *flakyProbeComputeTestServer) ListEngines(ctx context.Context, req *proto.ListEnginesRequest) (*proto.ListEnginesResponse, error) {
+	if s.listCalls.Add(1) == 1 {
+		select {
+		case <-time.After(s.firstWait):
+		case <-ctx.Done():
+			return nil, status.FromContextError(ctx.Err()).Err()
+		}
+	}
+	return s.computeTestServer.ListEngines(ctx, req)
+}
+
+func TestComputeRoutingRetriesTimedOutRemoteProbeBeforeFallback(t *testing.T) {
+	origTimeout, origAttempts, origDelay := computeProbeTimeout, computeProbeMaxAttempts, computeProbeRetryDelay
+	computeProbeTimeout = 150 * time.Millisecond
+	computeProbeMaxAttempts = 2
+	computeProbeRetryDelay = 10 * time.Millisecond
+	t.Cleanup(func() {
+		computeProbeTimeout, computeProbeMaxAttempts, computeProbeRetryDelay = origTimeout, origAttempts, origDelay
+	})
+
+	fixture := httptest.NewTLSServer(nil)
+	cert := fixture.TLS.Certificates[0]
+	fixture.Close()
+	fingerprint := sha256.Sum256(cert.Certificate[0])
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	flaky := &flakyProbeComputeTestServer{firstWait: 500 * time.Millisecond}
+	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{Certificates: []tls.Certificate{cert}})))
+	proto.RegisterDocReaderServer(server, flaky)
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(server.Stop)
+
+	r, err := NewComputeRouter(&localComputeTestReader{}, filepath.Join(t.TempDir(), "routing.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote := ComputeNode{
+		Origin:      "https://" + listener.Addr().String(),
+		Weight:      2,
+		Token:       "compute-test-secret",
+		Fingerprint: hex.EncodeToString(fingerprint[:]),
+	}
+	r.config = ComputeRoutingConfig{
+		Enabled:  true,
+		Strategy: localComputeStrategy,
+		Nodes:    []ComputeNode{remote, {Origin: ComputeNodeLocal, Weight: 1}},
+	}
+	result, err := r.Read(t.Context(), &types.ReadRequest{
+		FileType:     "pdf",
+		ParserEngine: "builtin",
+		FileContent:  []byte("fixture"),
+	})
+	if err != nil {
+		t.Fatalf("expected remote node after probe retry, got error: %v", err)
+	}
+	if result.Metadata["docreader_node"] != remote.Origin || result.MarkdownContent != "remote document" {
+		t.Fatalf("expected remote node %s after probe retry, got node=%s content=%q",
+			remote.Origin, result.Metadata["docreader_node"], result.MarkdownContent)
+	}
+	if got := flaky.listCalls.Load(); got != 2 {
+		t.Fatalf("expected 2 ListEngines probe attempts, got %d", got)
 	}
 }

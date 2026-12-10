@@ -57,36 +57,101 @@
               @change="onRouteModeChange">
               <t-radio-button value="order">{{ t('system.docReaderRouting.order') }}</t-radio-button>
               <t-radio-button value="weight">{{ t('system.docReaderRouting.weighted') }}</t-radio-button>
-              <t-radio-button value="local">{{ t('system.docReaderRouting.localOnly') }}</t-radio-button>
             </t-radio-group>
           </div>
 
           <ul class="node-list">
-            <li v-for="node in remoteNodes" :key="node.origin" class="node-item"
-              :class="{ 'is-offline': statusOf(node.origin) === 'offline' }">
-              <span class="node-dot" :class="`is-${statusOf(node.origin)}`" />
+            <li v-for="(node, index) in allNodes" :key="node.origin" class="node-item"
+              :draggable="routeMode === 'order' && !busy && allNodes.length > 1 && dragArmedOrigin === node.origin"
+              :class="{
+                'is-offline': node.origin !== 'local' && statusOf(node.origin) === 'offline',
+                'is-disabled': !isNodeEnabled(node),
+                'is-dragging': draggingOrigin === node.origin,
+                'is-drag-over': dragOverOrigin === node.origin && draggingOrigin !== node.origin,
+              }"
+              @dragstart="onNodeDragStart(node, $event)"
+              @dragover.prevent="onNodeDragOver(node)"
+              @drop.prevent="onNodeDrop(node)"
+              @dragend="onNodeDragEnd">
+              <span v-if="routeMode === 'order'" class="drag-handle"
+                :class="{ 'is-inactive': busy || allNodes.length <= 1 }"
+                :title="t('system.docReaderRouting.orderTitle')"
+                @mousedown="armDrag(node.origin)"
+                @mouseup="disarmDrag"
+                @mouseleave="disarmDrag">
+                <svg width="12" height="16" viewBox="0 0 12 16" fill="currentColor" aria-hidden="true">
+                  <circle cx="3.5" cy="3" r="1.25" />
+                  <circle cx="8.5" cy="3" r="1.25" />
+                  <circle cx="3.5" cy="8" r="1.25" />
+                  <circle cx="8.5" cy="8" r="1.25" />
+                  <circle cx="3.5" cy="13" r="1.25" />
+                  <circle cx="8.5" cy="13" r="1.25" />
+                </svg>
+              </span>
+              <t-checkbox
+                class="node-enable-check"
+                :checked="isNodeEnabled(node)"
+                :disabled="busy || (isNodeEnabled(node) && enabledNodeCount <= 1)"
+                @change="checked => toggleNodeEnabled(node, Boolean(checked))"
+              />
+              <span class="node-dot" :class="node.origin === 'local' ? 'is-online' : `is-${statusOf(node.origin)}`" />
               <div class="node-main">
                 <div class="node-title">
+                  <span v-if="routeMode === 'order' && isNodeEnabled(node)" class="order-badge">
+                    #{{ enabledOrderIndex(node) }}
+                  </span>
                   <span class="node-address" :title="node.origin">{{ nodeLabel(node) }}</span>
-                  <t-tag size="small" variant="light" :theme="statusTheme(node.origin)">
+                  <t-tag v-if="node.origin !== 'local'" size="small" variant="light" :theme="statusTheme(node.origin)">
                     {{ statusLabel(node.origin) }}
+                  </t-tag>
+                  <t-tag v-else size="small" variant="light" theme="success">
+                    {{ t('system.docReaderRouting.statusOnline') }}
                   </t-tag>
                 </div>
                 <div class="node-caps">
                   <span class="cap-tag">{{ t('system.docReaderRouting.documentParsing') }}</span>
-                  <span v-if="nodeSupportsImage(node)" class="cap-tag">
+                  <t-checkbox v-if="node.origin !== 'local' && nodeSupportsImage(node)"
+                    v-model="node.document_processing" class="cap-checkbox"
+                    :disabled="busy || !isNodeEnabled(node)">
                     {{ t('system.docReaderRouting.useDocumentProcessing') }}
-                  </span>
-                  <span v-if="nodeTextModels(node).length" class="cap-tag">
-                    {{ t('system.docReaderRouting.textInferenceTitle') }}
+                  </t-checkbox>
+                </div>
+                <div v-if="node.origin !== 'local' && nodeTextModels(node).length" class="node-models">
+                  <span class="node-models-label">{{ t('system.docReaderRouting.authorizedTextModels') }}:</span>
+                  <span v-for="model in nodeTextModels(node)" :key="model.id" class="model-pill">
+                    {{ model.display_name || model.name || model.id }}
                   </span>
                 </div>
               </div>
-              <t-popconfirm :content="t('system.docReaderRouting.removeConfirm')" @confirm="removeNode(node)">
-                <t-button variant="text" theme="danger" size="small" :disabled="busy">
-                  {{ t('system.docReaderRouting.remove') }}
-                </t-button>
-              </t-popconfirm>
+              <div class="node-actions">
+                <template v-if="routeMode === 'order'">
+                  <t-button size="small" variant="text" shape="square"
+                    :title="t('system.docReaderRouting.up')"
+                    :aria-label="t('system.docReaderRouting.up')"
+                    :disabled="busy || index === 0"
+                    @click="moveNode(node, -1)">
+                    <template #icon><t-icon name="chevron-up" /></template>
+                  </t-button>
+                  <t-button size="small" variant="text" shape="square"
+                    :title="t('system.docReaderRouting.down')"
+                    :aria-label="t('system.docReaderRouting.down')"
+                    :disabled="busy || index === allNodes.length - 1"
+                    @click="moveNode(node, 1)">
+                    <template #icon><t-icon name="chevron-down" /></template>
+                  </t-button>
+                </template>
+                <div v-else class="node-weight-control">
+                  <span class="node-weight-label">{{ t('system.docReaderRouting.weight') }}</span>
+                  <t-input-number v-model="node.weight" :min="1" :max="100" size="small"
+                    :disabled="busy || !isNodeEnabled(node)" theme="normal" />
+                </div>
+                <t-popconfirm v-if="node.origin !== 'local'" :content="t('system.docReaderRouting.removeConfirm')"
+                  @confirm="removeNode(node)">
+                  <t-button variant="text" theme="danger" size="small" :disabled="busy">
+                    {{ t('system.docReaderRouting.remove') }}
+                  </t-button>
+                </t-popconfirm>
+              </div>
             </li>
           </ul>
 
@@ -111,66 +176,6 @@
             <template #icon><t-icon name="add" /></template>
             {{ t('system.docReaderRouting.addNode') }}
           </t-button>
-
-          <div v-if="routeMode !== 'local'" class="advanced-block">
-            <button type="button" class="advanced-toggle" :aria-expanded="advancedOpen"
-              @click="advancedOpen = !advancedOpen">
-              <t-icon :name="advancedOpen ? 'chevron-down' : 'chevron-right'" />
-              {{ t('system.docReaderRouting.advanced') }}
-            </button>
-
-            <div v-if="advancedOpen" class="advanced-body">
-              <section v-if="routeMode === 'order'" class="advanced-section">
-                <h4>{{ t('system.docReaderRouting.orderTitle') }}</h4>
-                <ol class="order-list">
-                  <li v-for="(node, index) in remoteNodes" :key="node.origin" class="order-row">
-                    <span class="order-label">{{ nodeLabel(node) }}</span>
-                    <t-button size="small" variant="text" :disabled="busy || index === 0"
-                      @click="moveNode(node, -1)">
-                      {{ t('system.docReaderRouting.up') }}
-                    </t-button>
-                    <t-button size="small" variant="text" :disabled="busy || index === remoteNodes.length - 1"
-                      @click="moveNode(node, 1)">
-                      {{ t('system.docReaderRouting.down') }}
-                    </t-button>
-                  </li>
-                </ol>
-              </section>
-
-              <section v-if="routeMode === 'weight'" class="advanced-section">
-                <h4>{{ t('system.docReaderRouting.weight') }}</h4>
-                <div v-for="node in remoteNodes" :key="node.origin" class="weight-row">
-                  <span class="order-label">{{ nodeLabel(node) }}</span>
-                  <t-input-number v-model="node.weight" :min="1" :max="100" :disabled="busy" theme="normal" />
-                </div>
-                <div v-if="localNode" class="weight-row">
-                  <span class="order-label">{{ t('system.docReaderRouting.local') }}</span>
-                  <t-input-number v-model="localNode.weight" :min="1" :max="100" :disabled="busy" theme="normal" />
-                </div>
-              </section>
-
-              <section v-if="imageNodes.length" class="advanced-section">
-                <div v-for="node in imageNodes" :key="node.origin" class="capability-row">
-                  <span class="order-label">{{ nodeLabel(node) }}</span>
-                  <t-checkbox v-model="node.document_processing" :disabled="busy">
-                    {{ t('system.docReaderRouting.useDocumentProcessing') }}
-                  </t-checkbox>
-                </div>
-              </section>
-
-              <section v-if="textModelNodes.length" class="advanced-section">
-                <h4>{{ t('system.docReaderRouting.authorizedTextModels') }}</h4>
-                <div v-for="node in textModelNodes" :key="node.origin" class="model-row">
-                  <span class="model-node">{{ nodeLabel(node) }}</span>
-                  <div class="model-pills">
-                    <span v-for="model in nodeTextModels(node)" :key="model.id" class="model-pill">
-                      {{ model.display_name || model.name || model.id }}
-                    </span>
-                  </div>
-                </div>
-              </section>
-            </div>
-          </div>
         </template>
 
         <div v-if="dirty" class="save-bar">
@@ -319,6 +324,7 @@ interface TextModelInfo {
 
 interface ComputeNodeConfig {
   origin: string
+  enabled?: boolean
   weight: number
   fingerprint?: string
   document_processing?: boolean
@@ -382,7 +388,7 @@ interface PairingCode {
   expires_at: string
 }
 
-type RouteMode = 'order' | 'weight' | 'local'
+type RouteMode = 'order' | 'weight'
 type NodeStatus = 'checking' | 'online' | 'offline'
 
 const maxRemoteNodes = 16
@@ -410,7 +416,9 @@ const actionError = ref('')
 const activeSection = ref<'use' | 'share'>('use')
 const pairingCode = ref('')
 const pairingOpen = ref(false)
-const advancedOpen = ref(false)
+const dragArmedOrigin = ref('')
+const draggingOrigin = ref('')
+const dragOverOrigin = ref('')
 const nodeStatus = ref<Record<string, NodeStatus>>({})
 const probeInfo = ref<Record<string, ProbeResult>>({})
 const sharing = ref<Sharing>()
@@ -420,19 +428,14 @@ const visionModels = ref<ModelConfig[]>([])
 const chatModels = ref<ModelConfig[]>([])
 const issued = ref<PairingCode>()
 
-const remoteNodes = computed(() => config.value?.nodes.filter(node => node.origin !== 'local') ?? [])
-const localNode = computed(() => config.value?.nodes.find(node => node.origin === 'local'))
-const routeMode = computed<RouteMode>(() => {
-  if (!config.value?.enabled) return 'local'
-  return config.value.strategy === 'weight' ? 'weight' : 'order'
-})
+const allNodes = computed(() => config.value?.nodes ?? [])
+const remoteNodes = computed(() => allNodes.value.filter(node => node.origin !== 'local'))
+const enabledNodeCount = computed(() => allNodes.value.filter(isNodeEnabled).length)
+const routeMode = computed<RouteMode>(() => (config.value?.strategy === 'weight' ? 'weight' : 'order'))
 const policyHint = computed(() => {
   if (routeMode.value === 'weight') return t('system.docReaderRouting.weightedHint')
-  if (routeMode.value === 'local') return t('system.docReaderRouting.localOnlyHint')
   return t('system.docReaderRouting.orderHint')
 })
-const imageNodes = computed(() => remoteNodes.value.filter(nodeSupportsImage))
-const textModelNodes = computed(() => remoteNodes.value.filter(node => nodeTextModels(node).length > 0))
 const dirty = computed(() => Boolean(config.value && saved.value &&
   JSON.stringify(config.value) !== JSON.stringify(saved.value)))
 const sharingDirty = computed(() => Boolean(sharingDraft.value && sharingSaved.value &&
@@ -475,6 +478,14 @@ function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
 }
 
+function isNodeEnabled(node: ComputeNodeConfig) {
+  return node.enabled !== false
+}
+
+function syncTopLevelEnabled(value: RoutingConfig) {
+  value.enabled = value.nodes.some(node => node.origin !== 'local' && isNodeEnabled(node))
+}
+
 function normalizeRoutingConfig(value: RoutingConfig): RoutingConfig {
   const next = clone(value)
   const remotes = next.nodes.filter(node => node.origin !== 'local')
@@ -483,8 +494,19 @@ function normalizeRoutingConfig(value: RoutingConfig): RoutingConfig {
     next.enabled = false
     return next
   }
-  const local = next.nodes.find(node => node.origin === 'local') ?? { origin: 'local', weight: 1 }
-  next.nodes = [...remotes, local]
+  const hasExplicitNodeEnabled = next.nodes.some(node => typeof node.enabled === 'boolean')
+  const legacyLocalOnly = !next.enabled && !hasExplicitNodeEnabled
+  const normalizedNodes = next.nodes.map(node => ({
+    ...node,
+    enabled: typeof node.enabled === 'boolean'
+      ? node.enabled
+      : (node.origin === 'local' ? true : !legacyLocalOnly),
+  }))
+  if (!normalizedNodes.some(node => node.origin === 'local')) {
+    normalizedNodes.push({ origin: 'local', enabled: true, weight: 1 })
+  }
+  next.nodes = normalizedNodes
+  syncTopLevelEnabled(next)
   return next
 }
 
@@ -538,6 +560,9 @@ function onSectionChange(value: string | number | boolean) {
 }
 
 function nodeLabel(node: ComputeNodeConfig) {
+  if (node.origin === 'local') {
+    return t('system.docReaderRouting.local')
+  }
   try {
     return new URL(node.origin).host
   } catch {
@@ -615,25 +640,15 @@ function nodeTextModels(node: ComputeNodeConfig) {
   return probeInfo.value[node.origin]?.text_models ?? node.text_models ?? []
 }
 
-function ensureLocalNode(value: RoutingConfig) {
-  const remotes = value.nodes.filter(node => node.origin !== 'local')
-  if (!remotes.length) {
-    value.nodes = []
-    value.enabled = false
-    return
-  }
-  const local = value.nodes.find(node => node.origin === 'local') ?? { origin: 'local', weight: 1 }
-  value.nodes = [...remotes, local]
+function toggleNodeEnabled(node: ComputeNodeConfig, checked: boolean) {
+  if (!config.value) return
+  if (!checked && enabledNodeCount.value <= 1) return
+  node.enabled = checked
+  syncTopLevelEnabled(config.value)
 }
 
 function onRouteModeChange(value: string | number | boolean) {
-  if (!config.value || (value !== 'order' && value !== 'weight' && value !== 'local')) return
-  if (value === 'local') {
-    config.value.enabled = false
-    return
-  }
-  ensureLocalNode(config.value)
-  config.value.enabled = true
+  if (!config.value || (value !== 'order' && value !== 'weight')) return
   config.value.strategy = value
 }
 
@@ -755,23 +770,92 @@ async function pair() {
 }
 
 function removeNode(node: ComputeNodeConfig) {
-  if (!config.value) return
-  const localWeight = localNode.value?.weight ?? 1
-  const remotes = remoteNodes.value.filter(item => item.origin !== node.origin)
-  config.value.nodes = remotes.length
-    ? [...remotes, { origin: 'local', weight: localWeight }]
-    : []
-  if (!remotes.length) config.value.enabled = false
+  if (!config.value || node.origin === 'local') return
+  const remaining = config.value.nodes.filter(item => item.origin !== node.origin)
+  const hasRemote = remaining.some(item => item.origin !== 'local')
+  if (!hasRemote) {
+    config.value.nodes = []
+    config.value.enabled = false
+    return
+  }
+  if (!remaining.some(isNodeEnabled)) {
+    const local = remaining.find(item => item.origin === 'local')
+    if (local) local.enabled = true
+  }
+  config.value.nodes = remaining
+  syncTopLevelEnabled(config.value)
+}
+
+function enabledOrderIndex(node: ComputeNodeConfig) {
+  let rank = 0
+  for (const item of allNodes.value) {
+    if (isNodeEnabled(item)) {
+      rank++
+      if (item.origin === node.origin) return rank
+    }
+  }
+  return 0
+}
+
+function armDrag(origin: string) {
+  if (busy.value || allNodes.value.length <= 1) return
+  dragArmedOrigin.value = origin
+}
+
+function disarmDrag() {
+  if (!draggingOrigin.value) {
+    dragArmedOrigin.value = ''
+  }
+}
+
+function onNodeDragStart(node: ComputeNodeConfig, event: DragEvent) {
+  if (routeMode.value !== 'order' || busy.value || dragArmedOrigin.value !== node.origin) {
+    event.preventDefault()
+    return
+  }
+  draggingOrigin.value = node.origin
+  dragOverOrigin.value = node.origin
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', node.origin)
+  }
+}
+
+function onNodeDragOver(node: ComputeNodeConfig) {
+  if (!draggingOrigin.value || routeMode.value !== 'order') return
+  dragOverOrigin.value = node.origin
+}
+
+function onNodeDrop(targetNode: ComputeNodeConfig) {
+  if (!config.value || !draggingOrigin.value || draggingOrigin.value === targetNode.origin) {
+    onNodeDragEnd()
+    return
+  }
+  const nodes = config.value.nodes.slice()
+  const from = nodes.findIndex(item => item.origin === draggingOrigin.value)
+  const to = nodes.findIndex(item => item.origin === targetNode.origin)
+  if (from >= 0 && to >= 0 && from !== to) {
+    const [moved] = nodes.splice(from, 1)
+    nodes.splice(to, 0, moved)
+    config.value.nodes = nodes
+  }
+  onNodeDragEnd()
+}
+
+function onNodeDragEnd() {
+  draggingOrigin.value = ''
+  dragOverOrigin.value = ''
+  dragArmedOrigin.value = ''
 }
 
 function moveNode(node: ComputeNodeConfig, direction: number) {
   if (!config.value) return
-  const remotes = remoteNodes.value.slice()
-  const index = remotes.findIndex(item => item.origin === node.origin)
+  const nodes = config.value.nodes.slice()
+  const index = nodes.findIndex(item => item.origin === node.origin)
   const target = index + direction
-  if (index < 0 || target < 0 || target >= remotes.length) return
-  ;[remotes[index], remotes[target]] = [remotes[target], remotes[index]]
-  config.value.nodes = [...remotes, localNode.value ?? { origin: 'local', weight: 1 }]
+  if (index < 0 || target < 0 || target >= nodes.length) return
+  ;[nodes[index], nodes[target]] = [nodes[target], nodes[index]]
+  config.value.nodes = nodes
 }
 
 async function saveRouting() {
@@ -936,6 +1020,69 @@ onMounted(load)
   border-radius: var(--app-radius-lg);
 }
 .node-item.is-offline { opacity: 0.72; }
+.node-item.is-disabled { opacity: 0.58; }
+.node-item.is-dragging { opacity: 0.45; }
+.node-item.is-drag-over {
+  border-color: var(--td-brand-color);
+  box-shadow: 0 0 0 1px var(--td-brand-color);
+}
+.drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 18px;
+  height: 22px;
+  margin-top: 1px;
+  color: var(--td-text-color-placeholder);
+  cursor: grab;
+  user-select: none;
+}
+.drag-handle:hover { color: var(--td-text-color-secondary); }
+.drag-handle:active { cursor: grabbing; }
+.drag-handle.is-inactive { opacity: 0.35; cursor: default; }
+.node-enable-check { flex-shrink: 0; margin-top: 2px; }
+.order-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  padding: 0 5px;
+  border-radius: var(--app-radius-pill);
+  background: var(--td-bg-color-secondarycontainer);
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-xs);
+  font-weight: 600;
+}
+.node-caps { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cap-checkbox { font-size: var(--app-text-xs); }
+.node-models {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.node-models-label {
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-xs);
+}
+.node-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.node-weight-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 4px;
+}
+.node-weight-label {
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-xs);
+}
+.node-weight-control :deep(.t-input-number) { width: 88px; }
 .node-dot {
   flex-shrink: 0;
   width: 8px;

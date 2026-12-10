@@ -737,12 +737,19 @@ func (r *ComputeRouter) PairNodeWithClient(ctx context.Context, code string, rev
 		return ComputeNodeInfo{}, status.Error(codes.FailedPrecondition, "node did not return a pairing credential")
 	}
 	node.Token = credentials[0]
+	node.Enabled = boolPtr(true)
 	if enableIfEmpty && len(cfg.Nodes) == 0 {
 		cfg.Enabled = true
 		cfg.Strategy = localComputeStrategy
 	}
 	if index == len(cfg.Nodes) {
-		cfg.Nodes = append(cfg.Nodes, node)
+		if len(cfg.Nodes) > 0 && cfg.Nodes[len(cfg.Nodes)-1].Origin == ComputeNodeLocal {
+			local := cfg.Nodes[len(cfg.Nodes)-1]
+			cfg.Nodes[len(cfg.Nodes)-1] = node
+			cfg.Nodes = append(cfg.Nodes, local)
+		} else {
+			cfg.Nodes = append(cfg.Nodes, node)
+		}
 	} else {
 		cfg.Nodes[index] = node
 	}

@@ -33,7 +33,13 @@ const (
 	localComputeStrategy    = "order"
 	weightedComputeStrategy = "weight"
 	maxComputeNodes         = 16
-	ComputeProbeTimeout     = 4 * time.Second
+	ComputeProbeTimeout     = 12 * time.Second
+)
+
+var (
+	computeProbeTimeout     = ComputeProbeTimeout
+	computeProbeMaxAttempts = 2
+	computeProbeRetryDelay  = 250 * time.Millisecond
 )
 
 var (
@@ -43,11 +49,18 @@ var (
 
 type ComputeNode struct {
 	Origin             string                 `json:"origin"`
+	Enabled            *bool                  `json:"enabled,omitempty"`
 	Token              string                 `json:"token,omitempty"`
 	Fingerprint        string                 `json:"fingerprint,omitempty"`
 	Weight             int                    `json:"weight"`
 	DocumentProcessing bool                   `json:"document_processing,omitempty"`
 	TextModels         []ComputeTextModelInfo `json:"text_models,omitempty"`
+}
+
+func boolPtr(v bool) *bool { return &v }
+
+func (n ComputeNode) IsEnabled() bool {
+	return n.Enabled == nil || *n.Enabled
 }
 
 type ComputeRoutingConfig struct {
@@ -197,9 +210,13 @@ func normalizeComputeConfig(cfg ComputeRoutingConfig, tokens map[string]string) 
 		return cfg, fmt.Errorf("%w: strategy must be order or weight", ErrInvalidComputeRouting)
 	}
 	remoteCount := 0
+	hasExplicitNodeEnabled := false
 	for _, node := range cfg.Nodes {
 		if node.Origin != ComputeNodeLocal {
 			remoteCount++
+		}
+		if node.Enabled != nil {
+			hasExplicitNodeEnabled = true
 		}
 	}
 	if remoteCount > maxComputeNodes || (cfg.Enabled && len(cfg.Nodes) == 0) {
@@ -219,38 +236,50 @@ func normalizeComputeConfig(cfg ComputeRoutingConfig, tokens map[string]string) 
 		normalized = append(normalized, node)
 	}
 	cfg.Nodes = normalized
-	ensureLocalFallbackLast(&cfg)
-	return cfg, nil
-}
-
-// ensureLocalFallbackLast makes the local reader the final routing candidate
-// whenever remote routing is enabled. The UI never exposes the local reader as
-// a removable node, so configs written by older clients or accepted through
-// pairing always retain the same fallback behavior.
-func ensureLocalFallbackLast(cfg *ComputeRoutingConfig) {
-	if !cfg.Enabled {
-		return
+	if remoteCount == 0 {
+		cfg.Enabled = false
+		return cfg, nil
 	}
-	remote := make([]ComputeNode, 0, len(cfg.Nodes))
-	var local ComputeNode
+
+	// Backward compatibility: a legacy config with enabled=false and no per-node
+	// enabled flags represents "local only" while keeping paired remote nodes.
+	legacyLocalOnly := !cfg.Enabled && !hasExplicitNodeEnabled
 	hasLocal := false
-	for _, node := range cfg.Nodes {
-		if node.Origin == ComputeNodeLocal {
-			if !hasLocal {
-				local = node
-				hasLocal = true
+	for i := range cfg.Nodes {
+		if cfg.Nodes[i].Origin == ComputeNodeLocal {
+			hasLocal = true
+			if cfg.Nodes[i].Enabled == nil {
+				cfg.Nodes[i].Enabled = boolPtr(true)
 			}
 			continue
 		}
-		remote = append(remote, node)
-	}
-	if len(remote) == 0 {
-		return
+		if cfg.Nodes[i].Enabled == nil {
+			cfg.Nodes[i].Enabled = boolPtr(!legacyLocalOnly)
+		}
 	}
 	if !hasLocal {
-		local = ComputeNode{Origin: ComputeNodeLocal, Weight: 1}
+		cfg.Nodes = append(cfg.Nodes, ComputeNode{
+			Origin:  ComputeNodeLocal,
+			Enabled: boolPtr(true),
+			Weight:  1,
+		})
 	}
-	cfg.Nodes = append(remote, local)
+
+	enabledCount := 0
+	enabledRemoteCount := 0
+	for _, node := range cfg.Nodes {
+		if node.IsEnabled() {
+			enabledCount++
+			if node.Origin != ComputeNodeLocal {
+				enabledRemoteCount++
+			}
+		}
+	}
+	if enabledCount == 0 {
+		return cfg, fmt.Errorf("%w: enable at least one node", ErrInvalidComputeRouting)
+	}
+	cfg.Enabled = enabledRemoteCount > 0
+	return cfg, nil
 }
 
 func normalizeComputeNode(node ComputeNode, tokens map[string]string) (ComputeNode, error) {
@@ -527,9 +556,221 @@ func newComputeReader(node ComputeNode) (*GRPCDocumentReader, error) {
 }
 
 type computeCandidate struct {
-	node   ComputeNode
-	reader interfaces.DocumentReader
-	remote *GRPCDocumentReader
+	node    ComputeNode
+	reader  interfaces.DocumentReader
+	remote  *GRPCDocumentReader
+	managed *managedComputeReader
+}
+
+type managedComputeReader struct {
+	mu     sync.Mutex
+	reader *GRPCDocumentReader
+	closed bool
+}
+
+func (m *managedComputeReader) current() *GRPCDocumentReader {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.reader
+}
+
+func (m *managedComputeReader) replace(next *GRPCDocumentReader) bool {
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		if next != nil {
+			_ = next.Close()
+		}
+		return false
+	}
+	old := m.reader
+	m.reader = next
+	m.mu.Unlock()
+	if old != nil && old != next {
+		_ = old.Close()
+	}
+	return true
+}
+
+func (m *managedComputeReader) close() {
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return
+	}
+	m.closed = true
+	old := m.reader
+	m.reader = nil
+	m.mu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
+}
+
+func isRetryableProbeError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	switch status.Code(err) {
+	case codes.DeadlineExceeded, codes.Unavailable:
+		return true
+	default:
+		return false
+	}
+}
+
+func probeCandidate(
+	ctx context.Context,
+	probeCtx context.Context,
+	candidate computeCandidate,
+	useDocumentCompute bool,
+	engineName string,
+	fileType string,
+) (computeCandidate, bool) {
+	maxAttempts := 1
+	if candidate.node.Origin != ComputeNodeLocal {
+		maxAttempts = computeProbeMaxAttempts
+		if maxAttempts < 1 {
+			maxAttempts = 1
+		}
+	}
+
+	timeout := computeProbeTimeout
+	if timeout <= 0 {
+		timeout = ComputeProbeTimeout
+	}
+
+	var lastPhase string
+	var lastErr error
+	var lastElapsed time.Duration
+
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		if probeCtx.Err() != nil {
+			return candidate, false
+		}
+		attemptStart := time.Now()
+		attemptCtx, cancelAttempt := context.WithTimeout(probeCtx, timeout)
+
+		reader := candidate.reader
+		remote := candidate.remote
+		if candidate.node.Origin != ComputeNodeLocal && (attempt > 1 || remote == nil) {
+			lastPhase = "dial"
+			fresh, err := newComputeReader(candidate.node)
+			if err != nil {
+				cancelAttempt()
+				lastErr = err
+				lastElapsed = time.Since(attemptStart)
+				logger.Warnf(ctx,
+					"DocReader node %s probe failed (phase=%s attempt=%d/%d elapsed=%s): %v",
+					candidate.node.Origin, lastPhase, attempt, maxAttempts, lastElapsed.Round(time.Millisecond), err,
+				)
+				if attempt < maxAttempts && probeCtx.Err() == nil && isRetryableProbeError(err) {
+					if !sleepWithContext(probeCtx, computeProbeRetryDelay) {
+						return candidate, false
+					}
+					continue
+				}
+				break
+			}
+			if !candidate.managed.replace(fresh) {
+				cancelAttempt()
+				return candidate, false
+			}
+			reader, remote = fresh, fresh
+			candidate.reader, candidate.remote = reader, remote
+		}
+
+		var capabilities []string
+		if remote != nil {
+			lastPhase = "GetInfo"
+			var headers metadata.MD
+			_, err := remote.client.GetInfo(attemptCtx, &proto.GetInfoRequest{}, grpc.Header(&headers))
+			if err != nil && (useDocumentCompute || status.Code(err) != codes.Unimplemented) {
+				cancelAttempt()
+				lastErr = err
+				lastElapsed = time.Since(attemptStart)
+				if probeCtx.Err() == nil {
+					logger.Warnf(ctx,
+						"DocReader node %s probe failed (phase=%s attempt=%d/%d elapsed=%s): %v",
+						candidate.node.Origin, lastPhase, attempt, maxAttempts, lastElapsed.Round(time.Millisecond), err,
+					)
+				}
+				if attempt < maxAttempts && probeCtx.Err() == nil && isRetryableProbeError(err) {
+					if !sleepWithContext(probeCtx, computeProbeRetryDelay) {
+						return candidate, false
+					}
+					continue
+				}
+				break
+			}
+			if err == nil {
+				capabilities = computeCapabilities(headers)
+			}
+		}
+
+		lastPhase = "ListEngines"
+		engines, err := reader.ListEngines(attemptCtx, nil)
+		cancelAttempt()
+		lastElapsed = time.Since(attemptStart)
+		if err != nil {
+			lastErr = err
+			if probeCtx.Err() == nil {
+				logger.Warnf(ctx,
+					"DocReader node %s probe failed (phase=%s attempt=%d/%d elapsed=%s): %v",
+					candidate.node.Origin, lastPhase, attempt, maxAttempts, lastElapsed.Round(time.Millisecond), err,
+				)
+			}
+			if attempt < maxAttempts && probeCtx.Err() == nil && isRetryableProbeError(err) {
+				if !sleepWithContext(probeCtx, computeProbeRetryDelay) {
+					return candidate, false
+				}
+				continue
+			}
+			break
+		}
+
+		supported := engineIsSupported(engines, engineName, fileType)
+		if supported && useDocumentCompute && remote != nil {
+			supported = slices.Contains(capabilities, computeCapabilityDocumentProcessing) &&
+				engineIsSupported(engines, BuiltinEngineName, fileType)
+		}
+		if supported {
+			if attempt > 1 {
+				logger.Infof(ctx,
+					"DocReader node %s probe succeeded on retry (attempt=%d/%d elapsed=%s)",
+					candidate.node.Origin, attempt, maxAttempts, lastElapsed.Round(time.Millisecond),
+				)
+			}
+			return candidate, true
+		}
+		lastErr = nil
+		break
+	}
+
+	if probeCtx.Err() != context.Canceled {
+		logger.Warnf(ctx,
+			"DocReader node %s was skipped: supported=false phase=%s elapsed=%s probe_error=%v",
+			candidate.node.Origin, lastPhase, lastElapsed.Round(time.Millisecond), lastErr,
+		)
+	}
+	return candidate, false
+}
+
+func sleepWithContext(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
 }
 
 func (r *ComputeRouter) Read(ctx context.Context, req *types.ReadRequest) (*types.ReadResult, error) {
@@ -538,54 +779,56 @@ func (r *ComputeRouter) Read(ctx context.Context, req *types.ReadRequest) (*type
 		return r.DocumentReader.Read(ctx, req)
 	}
 	useDocumentCompute := req.DocumentCompute != nil && slices.ContainsFunc(cfg.Nodes, func(node ComputeNode) bool {
-		return node.DocumentProcessing
+		return node.IsEnabled() && node.DocumentProcessing
 	})
 	candidates := make([]computeCandidate, 0, len(cfg.Nodes))
 	for _, node := range cfg.Nodes {
+		if !node.IsEnabled() {
+			continue
+		}
 		if useDocumentCompute && node.Origin != ComputeNodeLocal && !node.DocumentProcessing {
 			continue
 		}
 		candidate := computeCandidate{node: node, reader: r.DocumentReader}
 		if node.Origin != ComputeNodeLocal {
+			managed := &managedComputeReader{}
+			defer managed.close()
+			candidate.managed = managed
 			reader, err := newComputeReader(node)
 			if err != nil {
 				logger.Warnf(ctx, "DocReader node %s was skipped: %v", node.Origin, err)
 				continue
 			}
-			defer reader.Close()
+			managed.replace(reader)
 			candidate.reader, candidate.remote = reader, reader
 		}
 		candidates = append(candidates, candidate)
 	}
 
 	// Probe candidates before sending document bytes. A failed readiness RPC
-	// can safely disqualify a node; the Read RPC itself is never replayed here.
-	probeCtx, cancelProbes := context.WithTimeout(ctx, ComputeProbeTimeout)
+	// can safely retry once or disqualify a node; the Read RPC itself is never
+	// replayed here.
+	probeCtx, cancelProbes := context.WithCancel(ctx)
 	engineName := req.ParserEngine
 	fileType := strings.TrimPrefix(strings.ToLower(req.FileType), ".")
-	readiness := make([]chan bool, len(candidates))
+	type probeOutcome struct {
+		candidate computeCandidate
+		supported bool
+	}
+	readiness := make([]chan probeOutcome, len(candidates))
 	for index, candidate := range candidates {
-		ready := make(chan bool, 1)
+		ready := make(chan probeOutcome, 1)
 		readiness[index] = ready
-		go func() {
-			engines, err := candidate.reader.ListEngines(probeCtx, nil)
-			supported := err == nil && engineIsSupported(engines, engineName, fileType)
-			if supported && useDocumentCompute && candidate.remote != nil {
-				var headers metadata.MD
-				_, err = candidate.remote.client.GetInfo(probeCtx, &proto.GetInfoRequest{}, grpc.Header(&headers))
-				supported = err == nil && slices.Contains(computeCapabilities(headers), computeCapabilityDocumentProcessing) &&
-					engineIsSupported(engines, BuiltinEngineName, fileType)
-			}
-			if !supported && probeCtx.Err() != context.Canceled {
-				logger.Warnf(ctx, "DocReader node %s was skipped: supported=%t probe_error=%v", candidate.node.Origin, supported, err)
-			}
-			ready <- supported
-		}()
+		go func(c computeCandidate) {
+			resolved, supported := probeCandidate(ctx, probeCtx, c, useDocumentCompute, engineName, fileType)
+			ready <- probeOutcome{candidate: resolved, supported: supported}
+		}(candidate)
 	}
 	eligible := make([]computeCandidate, 0, len(candidates))
-	for i, candidate := range candidates {
-		if <-readiness[i] {
-			eligible = append(eligible, candidate)
+	for i := range candidates {
+		outcome := <-readiness[i]
+		if outcome.supported {
+			eligible = append(eligible, outcome.candidate)
 			if cfg.Strategy == localComputeStrategy {
 				break
 			}
