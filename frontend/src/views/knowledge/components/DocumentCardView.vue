@@ -10,12 +10,14 @@ import FolderPickerMenu, { type FolderOption } from './FolderPickerMenu.vue';
 import KnowledgeProcessingTimeline from '@/components/knowledge-processing-timeline.vue';
 import { shownStall } from '@/utils/knowledgeProcessingStall';
 import type { FolderEntry } from '../folderTree';
+import { hasKnowledgeSummaryWarning } from '../knowledgeDisplayStatus';
 
 interface KnowledgeCard {
   id: string;
   knowledge_base_id?: string;
   parse_status: string;
   summary_status?: string;
+  display_status?: string;
   description?: string;
   file_name?: string;
   folder_path?: string;
@@ -588,9 +590,16 @@ const handleAction = (action: 'download' | 'edit' | 'view-trace' | 'reparse' | '
           <t-icon name="stop-circle" />
           <span>{{ t('knowledgeBase.statusCancelled') }}</span>
         </div>
-        <div v-else class="card-content-txt" :class="{ 'is-empty': !cardSummaries.get(item.id) }">
-          {{ cardSummaries.get(item.id) || t('knowledgeBase.noDocumentSummary') }}
-        </div>
+        <template v-else>
+          <div v-if="hasKnowledgeSummaryWarning(item)" class="card-analyze summary-warning">
+            <t-icon name="error-circle" />
+            <span>{{ $t('knowledgeBase.statusCompletedWithSummaryFailure') }}</span>
+          </div>
+          <div v-if="cardSummaries.get(item.id) || !hasKnowledgeSummaryWarning(item)" class="card-content-txt"
+            :class="{ 'is-empty': !cardSummaries.get(item.id) }">
+            {{ cardSummaries.get(item.id) || t('knowledgeBase.noDocumentSummary') }}
+          </div>
+        </template>
         </div>
       </div>
 
@@ -654,6 +663,10 @@ const handleAction = (action: 'download' | 'edit' | 'view-trace' | 'reparse' | '
           {{ $t('knowledgeBase.draft') }}
         </div>
         <template v-else>
+          <div v-if="hasKnowledgeSummaryWarning(hoveredCardItem)" class="card-popover-status summary-warning">
+            <t-icon name="error-circle" />
+            <span>{{ $t('knowledgeBase.statusCompletedWithSummaryFailure') }}</span>
+          </div>
           <div v-if="cardSummaries.get(hoveredCardItem.id)" class="card-popover-desc">{{ cardSummaries.get(hoveredCardItem.id) }}</div>
           <div v-if="(hoveredCardItem as any).source" class="card-popover-source" :title="(hoveredCardItem as any).source">
             <t-icon name="link" size="12px" /> {{ (hoveredCardItem as any).source }}
@@ -993,6 +1006,7 @@ const handleAction = (action: 'download' | 'edit' | 'view-trace' | 'reparse' | '
 }
 .card-analyze.failure { color: var(--td-error-color); }
 .card-analyze.stalled { color: var(--td-warning-color); }
+.summary-warning { color: var(--td-warning-color); }
 .card-analyze.queued { color: var(--td-text-color-secondary); }
 .card-draft { color: var(--td-warning-color); }
 .card-cancelled { color: var(--td-text-color-placeholder); }

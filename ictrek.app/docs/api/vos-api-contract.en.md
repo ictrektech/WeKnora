@@ -86,6 +86,8 @@ Sessionless `/knowledge-search` retrieves within the allowed scope. Upload/impor
 
 Remote file imports have a 10 MB default limit. The backend can set `MAX_FILE_URL_SIZE_MB`. The effective limit is the lower of that value and `MAX_FILE_SIZE_MB`.
 
+`GET /knowledge-bases/{id}/knowledge`, `GET /knowledge/batch`, and `GET /knowledge/{id}` return a read-only `display_status` string on each `Knowledge` object. The value is `partial` when `parse_status=completed` and `summary_status=failed`. The document is searchable and summary generation failed. In every other case the value follows `parse_status`. Filtering, polling, and retries continue to use the original status fields. For example, the `parse_status=completed` filter includes these documents. See the [Knowledge API](../../../website-docs/04-api/02-api-knowledge.en.md#display-status-in-document-responses).
+
 Reparse requests can be scoped to a knowledge base. The path uses `id` for the knowledge base ID and `knowledge_id` for the document ID. Both routes accept JSON and a user session or an `ingest` API key scoped to the knowledge base. The caller must have write permission and be the knowledge base creator or an administrator.
 
 | Method and path | Request | Success |

@@ -209,6 +209,7 @@ const showSummarySection = computed(() =>
   Boolean(props.details?.description)
   || props.details?.summary_status === 'pending'
   || props.details?.summary_status === 'processing'
+  || props.details?.summary_status === 'failed'
   || Boolean(props.details?.id && canEditContent.value),
 );
 
@@ -1772,7 +1773,11 @@ const handleChunkPageChange = (pageInfo: { current: number }) => {
           <div class="section-title-actions">
             <div class="summary-section-heading">
               <h4 class="setting-drawer__section-title">{{ $t('knowledgeBase.documentSummary') }}</h4>
-              <span v-if="details.description && summaryStatusRefreshing" class="summary-refreshing-indicator">
+              <span v-if="details.summary_status === 'failed'" class="summary-status-indicator summary-warning">
+                <t-icon name="error-circle" size="14px" />
+                <span>{{ $t('knowledgeBase.summaryGenerationFailed') }}</span>
+              </span>
+              <span v-else-if="details.description && summaryStatusRefreshing" class="summary-status-indicator">
                 <t-loading size="small" />
                 <span>{{ $t('knowledgeBase.generatingSummary') }}</span>
               </span>
@@ -2390,7 +2395,7 @@ const handleChunkPageChange = (pageInfo: { current: number }) => {
 }
 
 .summary-section-heading,
-.summary-refreshing-indicator {
+.summary-status-indicator {
   display: flex;
   align-items: center;
 }
@@ -2400,11 +2405,15 @@ const handleChunkPageChange = (pageInfo: { current: number }) => {
   gap: 10px;
 }
 
-.summary-refreshing-indicator {
+.summary-status-indicator {
   gap: 5px;
   color: var(--td-text-color-placeholder);
   font-size: var(--app-text-xs);
   white-space: nowrap;
+}
+
+.summary-status-indicator.summary-warning {
+  color: var(--td-warning-color);
 }
 
 .metadata-grid {

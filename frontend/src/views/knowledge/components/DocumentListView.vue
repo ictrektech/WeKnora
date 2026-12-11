@@ -8,6 +8,7 @@ import DocumentActionMenu from './DocumentActionMenu.vue';
 import FolderPickerMenu, { type FolderOption } from './FolderPickerMenu.vue';
 import { shownStall } from '@/utils/knowledgeProcessingStall';
 import type { FolderEntry } from '../folderTree';
+import { hasKnowledgeSummaryWarning } from '../knowledgeDisplayStatus';
 
 interface Tag {
   id: string;
@@ -26,6 +27,7 @@ interface KnowledgeItem {
   tags?: Tag[];
   parse_status?: string;
   summary_status?: string;
+  display_status?: string;
   updated_at?: string;
   processed_at?: string;
   source?: string;
@@ -192,6 +194,9 @@ const computeStatus = (item: KnowledgeItem): StatusInfo => {
     return { label: t('knowledgeBase.generatingSummary'), theme: 'primary', icon: 'loading', spin: true };
   }
   if (item.parse_status === 'completed') {
+    if (hasKnowledgeSummaryWarning(item)) {
+      return { label: t('knowledgeBase.statusCompletedWithSummaryFailure'), theme: 'warning', icon: 'error-circle' };
+    }
     return { label: t('knowledgeBase.statusCompleted'), theme: 'success' };
   }
   return { label: '--', theme: 'default' };

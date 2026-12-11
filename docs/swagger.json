@@ -31993,6 +31993,11 @@
                     "description": "Description of the knowledge",
                     "type": "string"
                 },
+                "display_status": {
+                    "description": "Display status equals parse_status except when parsing completed and summary generation failed, in which case it is \"partial\".",
+                    "type": "string",
+                    "readOnly": true
+                },
                 "embedding_model_id": {
                     "description": "ID of the embedding model",
                     "type": "string"

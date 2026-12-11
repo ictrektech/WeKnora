@@ -72,6 +72,9 @@ const (
 	ParseStatusCancelled = "cancelled"
 )
 
+// KnowledgeDisplayStatusPartial indicates parsing completed but summary generation failed.
+const KnowledgeDisplayStatusPartial = "partial"
+
 // Summary status constants for async summary generation
 const (
 	// SummaryStatusNone indicates no summary task is needed
@@ -189,6 +192,8 @@ type Knowledge struct {
 	Channel string `json:"channel"            gorm:"type:varchar(50);default:'web'" extensions:"x-agent"`
 	// Parse status of the knowledge
 	ParseStatus string `json:"parse_status" extensions:"x-agent"`
+	// Display status equals parse_status except when parsing completed and summary generation failed, in which case it is "partial".
+	DisplayStatus string `json:"display_status" gorm:"-" readonly:"true"`
 	// PendingSubtasksCount is the outstanding enrichment subtask count
 	// (summary + question + graph chunks). Only meaningful while
 	// ParseStatus == "finalizing"; defaults to 0 in any terminal state.
@@ -264,6 +269,10 @@ func (k Knowledge) MarshalJSON() ([]byte, error) {
 	type alias Knowledge
 	value := alias(k)
 	value.ID = k.PublicID()
+	value.DisplayStatus = k.ParseStatus
+	if k.ParseStatus == ParseStatusCompleted && k.SummaryStatus == SummaryStatusFailed {
+		value.DisplayStatus = KnowledgeDisplayStatusPartial
+	}
 	return json.Marshal(value)
 }
 

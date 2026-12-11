@@ -625,6 +625,7 @@ const applyOptimisticBatchReparse = (ids: string[]) => {
     pendingReparseAck.set(card.id, timer);
     card.parse_status = 'pending';
     card.summary_status = undefined;
+    card.display_status = undefined;
     card.description = '';
     delete traceAvailableById[card.id];
     traceAvailableById[card.id] = true;
@@ -1632,6 +1633,7 @@ watch(() => cardList.value, (newValue) => {
     if (pendingReparseAck.has(card.id) && !isParseInFlight(card.parse_status)) {
       card.parse_status = 'pending';
       card.summary_status = undefined;
+      card.display_status = undefined;
       card.description = '';
     }
   }
@@ -1660,6 +1662,7 @@ type KnowledgeCard = {
   knowledge_base_id?: string;
   parse_status: string;
   summary_status?: string;
+  display_status?: string;
   description?: string;
   file_name?: string;
   original_file_name?: string;
@@ -1752,12 +1755,14 @@ const updateStatus = (analyzeList: KnowledgeCard[], delay = STATUS_POLL_INTERVAL
           }
 
           const card = cardList.value[index];
+          const displayStatus = parseStatus === item.parse_status ? item.display_status : undefined;
           card.last_activity_at = item.last_activity_at;
           card.stall_state = item.stall_state;
           card.stalled_minutes = stalledMinutes({ parse_status: parseStatus, last_activity_at: item.last_activity_at });
 
           if (card.parse_status !== parseStatus ||
             card.summary_status !== item.summary_status ||
+            card.display_status !== displayStatus ||
             card.description !== item.description ||
             card.processed_at !== item.processed_at) {
             shouldRefreshWikiStatus ||= shouldRefreshWikiStatusAfterKnowledgePoll(
@@ -1766,6 +1771,7 @@ const updateStatus = (analyzeList: KnowledgeCard[], delay = STATUS_POLL_INTERVAL
             );
             card.parse_status = parseStatus;
             card.summary_status = item.summary_status;
+            card.display_status = displayStatus;
             card.description = item.description;
             card.processed_at = item.processed_at;
             delete traceAvailableById[item.id];
@@ -2340,8 +2346,10 @@ const syncDocumentSummaryState = (state: { id?: string; summary_status?: string;
   if (!state?.id) return;
   const card = cardList.value.find((item: KnowledgeCard) => item.id === state.id);
   if (!card) return;
-  if (typeof state.summary_status === 'string' && state.summary_status) {
+  if (typeof state.summary_status === 'string' && state.summary_status && card.summary_status !== state.summary_status) {
     card.summary_status = state.summary_status;
+    // Summary-only updates can arrive before the next full Knowledge response.
+    card.display_status = undefined;
   }
   if (typeof state.description === 'string') {
     card.description = state.description;

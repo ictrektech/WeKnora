@@ -444,6 +444,17 @@ curl -X POST $BASE/api/v1/knowledge-bases/kb-1/knowledge/manual -H "Authorizatio
 curl "$BASE/api/v1/knowledge-bases/kb-1/knowledge?page=1&parse_status=completed" -H "X-API-Key: $API_KEY"
 ```
 
+#### 文档响应的展示状态
+
+知识列表、[批量查询](#get-apiv1knowledgebatch)和[详情](#get-apiv1knowledgeid)共用 `Knowledge` 响应。每个对象都包含只读字符串 `display_status`，前端据此显示「已完成（摘要失败）」。
+
+| 条件 | `display_status` | 含义 |
+| --- | --- | --- |
+| `parse_status=completed` 且 `summary_status=failed` | `partial` | 文档已完成解析与索引，仍可检索。可在文档详情中查看摘要状态，有编辑权限时可单独重新生成摘要。 |
+| 其他情况 | 原样返回 `parse_status` | 保留 `pending`、`processing`、`finalizing`、`completed`、`failed`、`cancelled`、`draft`、`deleting`，以及空值（空字符串）或未来新增的值。摘要状态为 `none`、`pending`、`processing`、`completed` 或空字符串时均适用。 |
+
+例如 `{"parse_status":"completed","summary_status":"failed","display_status":"partial"}`。列表筛选仍使用 `parse_status`，因此 `parse_status=completed` 会包含此文档。轮询仍依据 `parse_status` 和 `summary_status`，例如主解析完成后，如果摘要仍为 `pending` 或 `processing`，继续查询摘要状态。旧版服务省略 `display_status` 时，可用同一规则派生。
+
 ### POST /api/v1/knowledge-bases/:id/knowledge/batch-download
 
 用途：把同一知识库中的多个文档原始文件打包为 ZIP 下载。权限与单文件下载相同：Contributor+ 且 KB write（组织共享 Viewer 不可下载）；API key `retrieve`/full。

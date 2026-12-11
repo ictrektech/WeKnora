@@ -13,6 +13,17 @@ test('refreshes wiki status when a polled document leaves an in-flight state', (
   )
 })
 
+test('refreshes wiki status when parsing has completed with a failed summary', () => {
+  const partial = { parse_status: 'completed', summary_status: 'failed', display_status: 'partial' }
+  assert.equal(
+    shouldRefreshWikiStatusAfterKnowledgePoll(
+      { parse_status: 'completed', summary_status: 'processing' },
+      partial,
+    ),
+    true,
+  )
+})
+
 test('does not refresh wiki status for ordinary in-flight polling updates', () => {
   assert.equal(
     shouldRefreshWikiStatusAfterKnowledgePoll(

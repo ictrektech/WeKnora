@@ -73,6 +73,8 @@ KeyRecord字段为 `id:integer,scope_type:string,owner_user_id?:string,name:stri
 
 URL 导入远程文件默认限 10 MB。后端的 `MAX_FILE_URL_SIZE_MB` 可调整该值，实际限制取它和 `MAX_FILE_SIZE_MB` 的较小值。
 
+`GET /knowledge-bases/{id}/knowledge`、`GET /knowledge/batch` 和 `GET /knowledge/{id}` 返回的 `Knowledge` 对象包含只读字符串 `display_status`。`parse_status=completed` 且 `summary_status=failed` 时为 `partial`，表示文档已入库且可检索，摘要生成失败。其他组合返回原有 `parse_status`。筛选、轮询和重试仍依据原始状态字段，例如 `parse_status=completed` 筛选包含这类文档。完整规则见[知识管理 API](../../../website-docs/04-api/02-api-knowledge.md#文档响应的展示状态)。
+
 重解析支持按知识库指定范围。路径中的 `id` 是知识库 ID，`knowledge_id` 是文档 ID。两条路由均使用 JSON 和用户会话或知识库范围内的 `ingest` API Key，并校验知识库创建者或管理员身份及写权限。
 
 | 方法与路径 | 请求 | 成功 |

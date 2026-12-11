@@ -32,6 +32,10 @@ from the registry during installation.
 
 本目录是 ictrek 维护 HybRAG 的唯一当前部署入口。HybRAG 不再维护独立 compose 部署流程，只作为 VOS app `com.ictrek.hybrag` 打包、安装和升级。
 
+在「知识库 → 文档」中，已完成解析但摘要生成失败的文档会在表格和卡片上显示黄色的「已完成（摘要失败）」。打开文档可查看摘要状态及解析时间线，有编辑权限的用户可单独重新生成摘要。API 响应中的 `display_status` 此时为 `partial`，解析筛选和轮询继续使用 `parse_status` 与 `summary_status`。详见[中文 API 契约](docs/api/vos-api-contract.md#检索入库和对话生命周期)。
+
+In **Knowledge Base → Documents**, a yellow **Completed (summary failed)** warning appears in both list and card views when parsing succeeds and summary generation fails. Open the document for the summary status and processing timeline. Editors can regenerate the summary on its own. The API returns `display_status: "partial"` for this case. Parse filtering and polling continue to use `parse_status` and `summary_status`. See the [English API contract](docs/api/vos-api-contract.en.md#retrieval-ingestion-and-conversation-lifecycle).
+
 开发分支的上游整合、兼容取舍及验证范围见[上游同步记录](docs/upstream-sync.md)。源码合并后仍须完成镜像与 VOS 包发布，已安装应用才会获得更新。
 
 2026-11-11 同步加入消息索引清理、按来源页码排列图片，以及聊天恢复和文档解析修复。消息管理中清空索引会先暂停索引，保留原始消息与会话；新对话不再沿用上一会话的资料引用。详情见[同步记录](docs/upstream-sync.md#2026-11-11-上游整合记录)。

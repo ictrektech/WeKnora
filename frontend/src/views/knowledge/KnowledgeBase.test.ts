@@ -4,6 +4,29 @@ import * as vue from 'vue'
 import * as stall from '../../utils/knowledgeProcessingStall.ts'
 import { change, fixture, flush } from '../../test-utils/vueFixture.ts'
 
+test('document list displays summary failures with a warning and preserves parse statuses', t => {
+  const items = [
+    { id: 'partial', parse_status: 'completed', summary_status: 'failed', display_status: 'partial' },
+    { id: 'legacy', parse_status: 'completed', summary_status: 'failed' },
+    { id: 'completed', parse_status: 'completed', summary_status: 'none', display_status: 'completed' },
+    { id: 'running', parse_status: 'finalizing', summary_status: 'failed', display_status: 'finalizing' },
+    { id: 'failed', parse_status: 'failed', summary_status: 'failed', display_status: 'failed' },
+  ]
+  const f = fixture(t).component(new URL('./components/DocumentListView.vue', import.meta.url), {
+    'vue-i18n': { useI18n: () => ({ t: (key: string) => key }) },
+    '@/utils/files': {},
+    '@/utils/knowledgeProcessingStall': stall,
+  }, { items, kbId: 'kb', selectedIds: new Set(), traceVisibleIds: {}, moveMenuMode: 'normal' })
+  const statuses = f.vm.statusByRow
+  assert.equal(statuses.get('partial').label, 'knowledgeBase.statusCompletedWithSummaryFailure')
+  assert.equal(statuses.get('partial').theme, 'warning')
+  assert.equal(statuses.get('partial').icon, 'error-circle')
+  assert.equal(statuses.get('legacy').theme, 'warning')
+  assert.equal(statuses.get('completed').theme, 'success')
+  assert.equal(statuses.get('running').spin, true)
+  assert.equal(statuses.get('failed').theme, 'danger')
+})
+
 async function setup(t: TestContext, translate = (key: string, _params?: unknown) => key) {
   const f = fixture(t)
   const route = vue.reactive({ params: { kbId: 'kb' }, query: {} })

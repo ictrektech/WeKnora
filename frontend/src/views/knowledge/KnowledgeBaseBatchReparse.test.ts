@@ -3,11 +3,13 @@ import test, { type TestContext } from 'node:test'
 import * as vue from 'vue'
 import * as stall from '../../utils/knowledgeProcessingStall.ts'
 import { fixture, flush } from '../../test-utils/vueFixture.ts'
+import { hasKnowledgeSummaryWarning } from './knowledgeDisplayStatus.ts'
 
 type Row = {
   id: string
   parse_status: string
   summary_status?: string
+  display_status?: string
   description?: string
 }
 type QueryResult = { success: boolean; data: Row[] }
@@ -128,6 +130,51 @@ async function setup(t: TestContext, initialRows: Row[] = [row('doc')]) {
     holdSubmission() { holdSubmission = true },
   }
 }
+
+test('摘要失败结束该文档轮询并保留其他文档的轮询，重新生成后清除警告', async t => {
+  const partial = { ...row('doc'), summary_status: 'failed', display_status: 'partial' }
+  const f = await setup(t, [
+    { ...row('doc'), summary_status: 'pending', display_status: 'completed' },
+    row('other', 'processing'),
+  ])
+  const current = () => f.hook.cardList.value[0]
+  await advance(t, 1500)
+  assert.deepEqual(f.queries[0].ids, ['doc', 'other'])
+  await f.respond(0, [partial, row('other', 'processing')])
+  assert.equal(current().parse_status, 'completed')
+  assert.equal(current().display_status, 'partial')
+  assert.equal(hasKnowledgeSummaryWarning(current()), true)
+
+  await advance(t, 1500)
+  assert.deepEqual(f.queries[1].ids, ['other'])
+  await f.respond(1, [row('other')])
+
+  f.vm.syncDocumentSummaryState({ id: 'doc', summary_status: 'pending' })
+  await flush()
+  assert.equal(hasKnowledgeSummaryWarning(current()), false)
+  await advance(t, 1500)
+  assert.deepEqual(f.queries[2].ids, ['doc'])
+  await f.respond(2, [{ ...row('doc'), display_status: 'completed' }])
+  assert.equal(hasKnowledgeSummaryWarning(current()), false)
+  await advance(t, 3000)
+  assert.equal(f.queries.length, 3)
+})
+
+test('重新解析部分成功的文档时，以当前解析状态为准', async t => {
+  const partial = { ...row('doc'), summary_status: 'failed', display_status: 'partial' }
+  const f = await setup(t, [partial])
+  const current = () => f.hook.cardList.value[0]
+  assert.equal(hasKnowledgeSummaryWarning(current()), true)
+
+  await f.submit(['doc'])
+  assert.equal(current().parse_status, 'pending')
+  assert.equal(hasKnowledgeSummaryWarning(current()), false)
+  await advance(t, 1500)
+  await f.respond(0, [partial])
+  assert.equal(current().parse_status, 'pending')
+  assert.equal(current().display_status, undefined)
+  assert.equal(hasKnowledgeSummaryWarning(current()), false)
+})
 
 test('批量重建保留已加载的文档、页码、总数和加载状态，不重载列表', async t => {
   const f = await setup(t, Array.from({ length: 100 }, (_, index) => row('doc-' + index)))

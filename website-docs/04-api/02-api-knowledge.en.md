@@ -442,6 +442,17 @@ Response: 200 `{"success":true,"data":[Knowledge],"total","page","page_size"}`
 curl "$BASE/api/v1/knowledge-bases/kb-1/knowledge?page=1&parse_status=completed" -H "X-API-Key: $API_KEY"
 ```
 
+#### Display status in document responses
+
+The knowledge list, [batch lookup](#get-apiv1knowledgebatch), and [detail](#get-apiv1knowledgeid) endpoints share the `Knowledge` response object. Each object includes the read-only string `display_status`. The UI uses it to show **Completed (summary failed)**.
+
+| Condition | `display_status` | Meaning |
+| --- | --- | --- |
+| `parse_status=completed` and `summary_status=failed` | `partial` | The parsed and indexed document remains searchable. Open its details for the summary status. Editors can regenerate the summary on its own. |
+| All other combinations | The original `parse_status` value | This preserves `pending`, `processing`, `finalizing`, `completed`, `failed`, `cancelled`, `draft`, `deleting`, the empty string, and any future values. This rule also covers summary statuses `none`, `pending`, `processing`, `completed`, and the empty string. |
+
+Example response fields are `{"parse_status":"completed","summary_status":"failed","display_status":"partial"}`. List filtering still uses `parse_status`, so `parse_status=completed` includes this document. Polling still uses `parse_status` and `summary_status`. For example, keep checking for a summary after parsing completes if its status is `pending` or `processing`. When an older server omits `display_status`, clients can derive it using the same rule.
+
 ### POST /api/v1/knowledge-bases/:id/knowledge/batch-download
 
 Purpose: package the original files of multiple documents in the same knowledge base into a ZIP for download. Permission is the same as single-file download: Contributor+ and KB write (organization-shared Viewers cannot download); API key `retrieve`/full.
