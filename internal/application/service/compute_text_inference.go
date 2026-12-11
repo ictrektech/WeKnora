@@ -20,13 +20,13 @@ import (
 )
 
 const (
-	maxComputeTextTargets          = 8
-	defaultComputeBusyMaxRetries   = 5
-	defaultComputeBusyBaseBackoff  = 2 * time.Second
-	defaultComputeBusyMaxBackoff   = 30 * time.Second
-	computeBusyMaxRetriesEnv       = "HYBRAG_COMPUTE_BUSY_MAX_RETRIES"
-	computeBusyBaseBackoffMsEnv    = "HYBRAG_COMPUTE_BUSY_BASE_BACKOFF_MS"
-	computeBusyMaxBackoffMsEnv     = "HYBRAG_COMPUTE_BUSY_MAX_BACKOFF_MS"
+	maxComputeTextTargets         = types.MaxComputeTextTargets
+	defaultComputeBusyMaxRetries  = 5
+	defaultComputeBusyBaseBackoff = 2 * time.Second
+	defaultComputeBusyMaxBackoff  = 30 * time.Second
+	computeBusyMaxRetriesEnv      = "HYBRAG_COMPUTE_BUSY_MAX_RETRIES"
+	computeBusyBaseBackoffMsEnv   = "HYBRAG_COMPUTE_BUSY_BASE_BACKOFF_MS"
+	computeBusyMaxBackoffMsEnv    = "HYBRAG_COMPUTE_BUSY_MAX_BACKOFF_MS"
 )
 
 // computeTextCaller abstracts remote ComputeRouter.GenerateText for tests.
@@ -158,8 +158,23 @@ func ValidateComputeTextRoute(
 	if route == nil {
 		return nil, nil
 	}
-	if len(route.Targets) == 0 {
-		return nil, nil
+	switch route.Mode {
+	case "", types.ComputeTextRouteInherit, types.ComputeTextRouteLocal, types.ComputeTextRouteCustom:
+	default:
+		return nil, werrors.NewBadRequestError("compute route mode must be inherit, local or custom")
+	}
+	mode := route.EffectiveMode()
+	switch mode {
+	case types.ComputeTextRouteInherit, types.ComputeTextRouteLocal:
+		// The mode is authoritative. PATCH merges a partial compute_route into
+		// the saved object, so an older target list may still be present when
+		// the caller switches to inherit/local. Do not let that stale list
+		// override the explicit mode.
+		return &types.ComputeTextRouteConfig{Mode: mode}, nil
+	case types.ComputeTextRouteCustom:
+		if len(route.Targets) == 0 {
+			return nil, werrors.NewBadRequestError("custom compute route requires at least one target")
+		}
 	}
 	if len(route.Targets) > maxComputeTextTargets {
 		return nil, werrors.NewBadRequestError(fmt.Sprintf("configure at most %d compute text inference targets", maxComputeTextTargets))
@@ -177,6 +192,7 @@ func ValidateComputeTextRoute(
 	}
 
 	normalized := &types.ComputeTextRouteConfig{
+		Mode:            types.ComputeTextRouteCustom,
 		Targets:         make([]types.ComputeTextTarget, 0, len(route.Targets)),
 		FallbackToLocal: route.FallbackToLocal,
 	}

@@ -27,12 +27,13 @@
 
       <!-- 摘要算力节点模型（仅文档库且存在已发现文本推理节点或已保存配置时显示） -->
       <div
-        v-if="!isFaq && ((computeTextNodes && computeTextNodes.length > 0) || (config.summaryComputeConfig?.targets && config.summaryComputeConfig.targets.length > 0))"
+        v-if="!isFaq && ((computeTextNodes && computeTextNodes.length > 0) || (config.summaryComputeConfig?.targets && config.summaryComputeConfig.targets.length > 0) || (computeTextDefaults?.summary?.targets && computeTextDefaults.summary.targets.length > 0))"
         class="setting-row setting-row-vertical"
       >
-        <ComputeTextRouteSelector
+        <ComputeTextRouteBinding
           :model-value="config.summaryComputeConfig || null"
           :compute-nodes="computeTextNodes"
+          :global-default="computeTextDefaults?.summary || null"
           :label="$t('system.docReaderRouting.summaryComputeLabel')"
           :description="$t('system.docReaderRouting.summaryComputeDescription')"
           :placeholder="$t('system.docReaderRouting.computeModelPlaceholder')"
@@ -100,8 +101,12 @@
 import { ref } from 'vue'
 import { useUIStore } from '@/stores/ui'
 import ModelSelector from '@/components/ModelSelector.vue'
-import ComputeTextRouteSelector from '@/components/ComputeTextRouteSelector.vue'
-import type { ComputeTextNodeModels, ComputeTextRouteConfig } from '@/api/system/computeText'
+import ComputeTextRouteBinding from '@/components/ComputeTextRouteBinding.vue'
+import type {
+  ComputeTextDefaults,
+  ComputeTextNodeModels,
+  ComputeTextRouteConfig,
+} from '@/api/system/computeText'
 import { useI18n } from 'vue-i18n'
 
 interface ModelConfig {
@@ -120,6 +125,7 @@ interface Props {
   ragEnabled?: boolean
   allModels?: any[]
   computeTextNodes?: ComputeTextNodeModels[]
+  computeTextDefaults?: ComputeTextDefaults | null
 }
 
 const props = defineProps<Props>()

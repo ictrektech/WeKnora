@@ -64,10 +64,11 @@ func (n ComputeNode) IsEnabled() bool {
 }
 
 type ComputeRoutingConfig struct {
-	Revision uint64        `json:"revision"`
-	Enabled  bool          `json:"enabled"`
-	Strategy string        `json:"strategy"`
-	Nodes    []ComputeNode `json:"nodes"`
+	Revision     uint64                     `json:"revision"`
+	Enabled      bool                       `json:"enabled"`
+	Strategy     string                     `json:"strategy"`
+	Nodes        []ComputeNode              `json:"nodes"`
+	TextDefaults *types.ComputeTextDefaults `json:"text_defaults,omitempty"`
 }
 
 type ComputeNodeInfo struct {
@@ -117,6 +118,10 @@ func NewComputeRouter(local interfaces.DocumentReader, path string) (*ComputeRou
 	if err != nil {
 		return nil, err
 	}
+	r.config.TextDefaults, err = normalizeComputeTextDefaults(r.config.TextDefaults, r.config.Nodes, nil, false)
+	if err != nil {
+		return nil, err
+	}
 	return r, nil
 }
 
@@ -125,6 +130,7 @@ func (r *ComputeRouter) Config() ComputeRoutingConfig {
 	for i := range cfg.Nodes {
 		cfg.Nodes[i].Token = ""
 	}
+	cfg.TextDefaults = cfg.TextDefaults.Clone()
 	return cfg
 }
 
@@ -140,7 +146,18 @@ func (r *ComputeRouter) snapshot() ComputeRoutingConfig {
 	defer r.mu.Unlock()
 	cfg := r.config
 	cfg.Nodes = append(make([]ComputeNode, 0, len(cfg.Nodes)), cfg.Nodes...)
+	cfg.TextDefaults = cfg.TextDefaults.Clone()
 	return cfg
+}
+
+// TextDefaults returns a copy of the deployment-level text inference defaults.
+func (r *ComputeRouter) TextDefaults() *types.ComputeTextDefaults {
+	return r.snapshot().TextDefaults
+}
+
+// TextDefault returns the deployment default for one text inference purpose.
+func (r *ComputeRouter) TextDefault(purpose string) *types.ComputeTextRouteConfig {
+	return r.snapshot().TextDefaults.Route(purpose)
 }
 
 func (r *ComputeRouter) Save(config ComputeRoutingConfig) error {
@@ -151,6 +168,7 @@ func (r *ComputeRouter) Save(config ComputeRoutingConfig) error {
 	}
 	previousTokens := make(map[string]string, len(r.config.Nodes))
 	previousTextModels := make(map[string][]ComputeTextModelInfo, len(r.config.Nodes))
+	previousTextDefaults := r.config.TextDefaults.Clone()
 	for _, node := range r.config.Nodes {
 		previousTokens[node.Origin] = node.Token
 		if len(node.TextModels) > 0 {
@@ -173,6 +191,13 @@ func (r *ComputeRouter) Save(config ComputeRoutingConfig) error {
 				config.Nodes[i].TextModels = cached
 			}
 		}
+	}
+	if config.TextDefaults == nil {
+		config.TextDefaults = previousTextDefaults
+	}
+	config.TextDefaults, err = normalizeComputeTextDefaults(config.TextDefaults, config.Nodes, previousTextDefaults, true)
+	if err != nil {
+		return err
 	}
 	config.Revision++
 	if err := writeComputeConfig(r.path, config); err != nil {
@@ -238,6 +263,7 @@ func normalizeComputeConfig(cfg ComputeRoutingConfig, tokens map[string]string) 
 	cfg.Nodes = normalized
 	if remoteCount == 0 {
 		cfg.Enabled = false
+		cfg.TextDefaults = nil
 		return cfg, nil
 	}
 
@@ -330,6 +356,151 @@ func normalizeComputeNode(node ComputeNode, tokens map[string]string) (ComputeNo
 		}
 	}
 	return node, nil
+}
+
+func normalizeComputeTextDefaults(
+	defaults *types.ComputeTextDefaults,
+	nodes []ComputeNode,
+	previous *types.ComputeTextDefaults,
+	strict bool,
+) (*types.ComputeTextDefaults, error) {
+	if defaults == nil {
+		return nil, nil
+	}
+	out := &types.ComputeTextDefaults{}
+	var err error
+	out.Summary, err = normalizeComputeTextDefaultRoute(
+		types.ComputeTextPurposeSummary, defaults.Summary, previous.Route(types.ComputeTextPurposeSummary), nodes, strict,
+	)
+	if err != nil {
+		return nil, err
+	}
+	out.Question, err = normalizeComputeTextDefaultRoute(
+		types.ComputeTextPurposeQuestion, defaults.Question, previous.Route(types.ComputeTextPurposeQuestion), nodes, strict,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if out.Summary == nil && out.Question == nil {
+		return nil, nil
+	}
+	return out, nil
+}
+
+func normalizeComputeTextDefaultRoute(
+	purpose string,
+	route *types.ComputeTextRouteConfig,
+	previous *types.ComputeTextRouteConfig,
+	nodes []ComputeNode,
+	strict bool,
+) (*types.ComputeTextRouteConfig, error) {
+	if route == nil {
+		return nil, nil
+	}
+	mode := route.EffectiveMode()
+	if mode == types.ComputeTextRouteInherit && !route.HasTargets() {
+		return nil, nil
+	}
+	if mode == types.ComputeTextRouteInherit || mode == types.ComputeTextRouteLocal {
+		if strict {
+			return nil, fmt.Errorf("%w: %s default route must select a remote node", ErrInvalidComputeRouting, purpose)
+		}
+		return nil, nil
+	}
+	if len(route.Targets) == 0 {
+		if strict {
+			return nil, fmt.Errorf("%w: %s default route requires at least one target", ErrInvalidComputeRouting, purpose)
+		}
+		return nil, nil
+	}
+	if len(route.Targets) > types.MaxComputeTextTargets {
+		return nil, fmt.Errorf("%w: %s default route has too many targets", ErrInvalidComputeRouting, purpose)
+	}
+
+	previousTargets := make(map[string]types.ComputeTextTarget)
+	if previous != nil {
+		for _, target := range previous.Targets {
+			origin := NormalizeComputeOrigin(target.NodeOrigin)
+			if origin != "" {
+				previousTargets[origin+"|"+strings.TrimSpace(target.ModelID)] = target
+			}
+		}
+	}
+
+	normalized := &types.ComputeTextRouteConfig{
+		Mode:            types.ComputeTextRouteCustom,
+		Targets:         make([]types.ComputeTextTarget, 0, len(route.Targets)),
+		FallbackToLocal: route.FallbackToLocal,
+	}
+	seen := make(map[string]bool, len(route.Targets))
+	for _, raw := range route.Targets {
+		origin := NormalizeComputeOrigin(raw.NodeOrigin)
+		modelID := strings.TrimSpace(raw.ModelID)
+		if origin == "" || origin == ComputeNodeLocal || modelID == "" {
+			if strict {
+				return nil, fmt.Errorf("%w: %s default route targets must use a remote node and model", ErrInvalidComputeRouting, purpose)
+			}
+			continue
+		}
+		key := origin + "|" + modelID
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+
+		node, found := findComputeNode(nodes, origin)
+		if !found {
+			if strict {
+				return nil, fmt.Errorf("%w: %s default route node %s is not paired", ErrInvalidComputeRouting, purpose, origin)
+			}
+		}
+		modelName := strings.TrimSpace(raw.ModelName)
+		if found {
+			if info, ok := findComputeTextModel(node.TextModels, modelID); ok {
+				if info.DisplayName != "" {
+					modelName = info.DisplayName
+				} else if info.Name != "" {
+					modelName = info.Name
+				}
+			} else if prev, ok := previousTargets[key]; ok {
+				if modelName == "" {
+					modelName = prev.ModelName
+				}
+			} else if strict {
+				return nil, fmt.Errorf(
+					"%w: %s default route model %s on %s is not authorized or not yet discovered",
+					ErrInvalidComputeRouting, purpose, modelID, origin,
+				)
+			}
+		}
+		normalized.Targets = append(normalized.Targets, types.ComputeTextTarget{
+			NodeOrigin: origin,
+			ModelID:    modelID,
+			ModelName:  modelName,
+		})
+	}
+	if len(normalized.Targets) == 0 {
+		return nil, nil
+	}
+	return normalized, nil
+}
+
+func findComputeNode(nodes []ComputeNode, origin string) (ComputeNode, bool) {
+	for _, node := range nodes {
+		if node.Origin == origin {
+			return node, true
+		}
+	}
+	return ComputeNode{}, false
+}
+
+func findComputeTextModel(models []ComputeTextModelInfo, modelID string) (ComputeTextModelInfo, bool) {
+	for _, model := range models {
+		if model.ID == modelID {
+			return model, true
+		}
+	}
+	return ComputeTextModelInfo{}, false
 }
 
 func (r *ComputeRouter) Probe(ctx context.Context, node ComputeNode) (ComputeNodeInfo, error) {

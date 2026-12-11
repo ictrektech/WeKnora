@@ -21,14 +21,15 @@ import (
 // KnowledgePostProcessService acts as an orchestrator for all post-processing tasks
 // after a document has been parsed and split into chunks (including multimodal OCR/Caption).
 type KnowledgePostProcessService struct {
-	knowledgeRepo interfaces.KnowledgeRepository
-	kbService     interfaces.KnowledgeBaseService
-	chunkService  interfaces.ChunkService
-	chunkRepo     interfaces.ChunkRepository
-	taskEnqueuer  interfaces.TaskEnqueuer
-	pendingRepo   interfaces.TaskPendingOpsRepository
-	redisClient   *redis.Client
-	spanTracker   SpanTracker
+	knowledgeRepo  interfaces.KnowledgeRepository
+	kbService      interfaces.KnowledgeBaseService
+	chunkService   interfaces.ChunkService
+	chunkRepo      interfaces.ChunkRepository
+	taskEnqueuer   interfaces.TaskEnqueuer
+	pendingRepo    interfaces.TaskPendingOpsRepository
+	redisClient    *redis.Client
+	spanTracker    SpanTracker
+	documentReader interfaces.DocumentReader
 }
 
 func NewKnowledgePostProcessService(
@@ -40,16 +41,18 @@ func NewKnowledgePostProcessService(
 	pendingRepo interfaces.TaskPendingOpsRepository,
 	redisClient *redis.Client,
 	spanTracker SpanTracker,
+	documentReader interfaces.DocumentReader,
 ) interfaces.TaskHandler {
 	return &KnowledgePostProcessService{
-		knowledgeRepo: knowledgeRepo,
-		kbService:     kbService,
-		chunkService:  chunkService,
-		chunkRepo:     chunkRepo,
-		taskEnqueuer:  taskEnqueuer,
-		pendingRepo:   pendingRepo,
-		redisClient:   redisClient,
-		spanTracker:   spanTracker,
+		knowledgeRepo:  knowledgeRepo,
+		kbService:      kbService,
+		chunkService:   chunkService,
+		chunkRepo:      chunkRepo,
+		taskEnqueuer:   taskEnqueuer,
+		pendingRepo:    pendingRepo,
+		redisClient:    redisClient,
+		spanTracker:    spanTracker,
+		documentReader: documentReader,
 	}
 }
 
@@ -58,6 +61,16 @@ func (s *KnowledgePostProcessService) tracker() SpanTracker {
 		return noopSpanTracker{}
 	}
 	return s.spanTracker
+}
+
+func (s *KnowledgePostProcessService) effectiveQuestionComputeRoute(
+	override *types.ComputeTextRouteConfig,
+) *types.ComputeTextRouteConfig {
+	var defaultRoute *types.ComputeTextRouteConfig
+	if provider, ok := s.documentReader.(computeTextDefaultsProvider); ok {
+		defaultRoute = provider.TextDefault(types.ComputeTextPurposeQuestion)
+	}
+	return types.ResolveComputeTextRoute(override, defaultRoute)
 }
 
 // finishRunningMultimodalStage closes the multimodal stage only when image
@@ -405,8 +418,9 @@ func (s *KnowledgePostProcessService) Handle(ctx context.Context, task *asynq.Ta
 			"batch_count": questionBatchCount,
 			"chunk_count": len(questionChunks),
 		}
-		if eff.QuestionGenerationConfig.ComputeRoute.HasTargets() {
-			questionGroupOut["compute_node"] = eff.QuestionGenerationConfig.ComputeRoute.Targets[0].NodeOrigin
+		questionRoute := s.effectiveQuestionComputeRoute(eff.QuestionGenerationConfig.ComputeRoute)
+		if questionRoute.HasTargets() {
+			questionGroupOut["compute_node"] = questionRoute.Targets[0].NodeOrigin
 		} else {
 			questionGroupOut["compute_node"] = "local"
 		}

@@ -19,6 +19,20 @@ On the consumer, reuse the existing pairing without entering model URLs or crede
 - **Document summary** (Knowledge Base Settings → Model Settings → Summary compute node): leave empty to keep the knowledge base's local summary model; select a compute node model to offload document summary and summary regeneration while the primary node persists results and updates indexes.
 - **Auto question generation** (Knowledge Base Settings → Advanced Settings → Auto-generate questions → Question generation compute node): leave empty to keep the existing local model; select a compute node model to offload question generation and regeneration while the primary node saves and indexes generated questions.
 
+### Global text inference defaults
+
+Under **System settings → Compute nodes → Global text inference defaults**, configure deployment-level default routes for summary and question generation. Knowledge bases without an override inherit the matching global default. If no global default exists, they use the local model. Global defaults accept only remote nodes with discovered models. Global changes apply to new tasks and do not rewrite knowledge-base settings.
+
+Each knowledge base supports three modes per task:
+
+| `mode` | Behavior |
+| --- | --- |
+| `inherit` | Use the matching global default; fall back to the local model when none exists. |
+| `local` | Always use the knowledge base's local model and ignore the global default. |
+| `custom` | Use the targets configured on this knowledge base only. |
+
+Precedence is `custom` > `local` > inherited global default > local model. Phase 1 global defaults use ordered targets with explicit fallback and do not perform weight-based distribution.
+
 ### Busy retry, explicit fallback, and deduplication
 
 - When the provider's local V-Scheduler returns HTTP `429 WAIT_COMPUTE_RESOURCE` (propagated as gRPC `ResourceExhausted` with `WAIT_COMPUTE_RESOURCE` metadata), the consumer performs bounded exponential backoff retries against that target (default: 5 retries, 2 s initial backoff, 30 s max backoff; configurable via `HYBRAG_COMPUTE_BUSY_MAX_RETRIES`, `HYBRAG_COMPUTE_BUSY_BASE_BACKOFF_MS`, `HYBRAG_COMPUTE_BUSY_MAX_BACKOFF_MS`). On the provider side, per-model shared concurrency is bounded (`HYBRAG_COMPUTE_TEXT_CONCURRENCY`, default `1`) to prevent concurrent summary and question batches from colliding on a single GPU permit.
@@ -38,7 +52,7 @@ The VOS API base is `https://<VOS_HOST>:<VOS_PORT>/app/com.ictrek.hybrag/api/v1`
 | PUT `/system/admin/docreader-sharing` | Up to 4 KiB. Send at least one change to `enabled`, `revoke:true`, `document_processing`, `document_model_id`, `text_inference`, or `text_model_ids` (string array). | Returns the current sharing state. Disabling sharing invalidates a pending code. Revocation clears credentials and the pending code. |
 | POST `/system/admin/docreader-sharing/code` | Up to 4 KiB. Required `origin`, the current VOS HTTPS origin with its port. | Returns string `code` and RFC 3339 `expires_at`. A new code replaces the old one and is valid for 10 minutes and one redemption. Maximum 32 authorized nodes. |
 | POST `/system/admin/docreader-routing/pair` | Up to 8 KiB. Required `code` (up to 4096 characters) and current `revision`. Optional boolean `enable_if_empty` defaults to `false`. | Returns `config` and `node`. Re-pairing the same origin replaces its credential and preserves its weight. New nodes start at weight 1. With `enable_if_empty=true`, adding the first node enables ordered routing. Other requests preserve the current routing strategy and enabled state. |
-| GET `/system/compute-text-models` | No body (any signed-in workspace member) | Returns `{"available":true,"nodes":[{"origin":"https://...","models":[{"id":"...","name":"...","display_name":"..."}]}]}` listing paired nodes with discovered text models. Returns an empty `nodes` list when unavailable. |
+| GET `/system/compute-text-models` | No body (any signed-in workspace member) | Returns `nodes` (paired nodes with discovered text models) and `defaults` (current deployment summary/question defaults). When unavailable, `nodes` is empty and `defaults` is `null`. |
 
 The initial config has routing disabled, strategy `order`, an empty node list, and revision `0`.
 
@@ -48,6 +62,7 @@ The initial config has routing disabled, strategy `order`, an empty node list, a
 | `enabled` | Boolean. Enabling requires one or more nodes. Disabling preserves the list and uses the local reader. |
 | `strategy` | `order` tries nodes in configured order. `weight` uses weighted round robin by number of documents. Equal weights alternate. |
 | `nodes` | Ordered array of up to 16 nodes. Origins are unique. |
+| `text_defaults` | Optional deployment text inference defaults containing `summary` and `question` `ComputeTextRouteConfig` objects. Omitting the field preserves the existing values; sending `{}` clears them. |
 
 | Node field | Definition |
 | --- | --- |
@@ -64,15 +79,16 @@ Each item in `engines` contains `Name` and `Description` (strings), `FileTypes` 
 
 ### Per-knowledge-base text inference route fields
 
-Knowledge base endpoints (`POST /knowledge-bases`, `PUT /knowledge-bases/:id`, `PATCH /knowledge-bases/:id`, `GET /knowledge-bases/:id`) support two optional fields, both defaulting to `null` (preserving existing local model behavior):
+Knowledge base endpoints (`POST /knowledge-bases`, `PUT /knowledge-bases/:id`, `PATCH /knowledge-bases/:id`, `GET /knowledge-bases/:id`) support two optional fields. `null` or an omitted value inherits the global default; an explicit local mode forces the local model:
 
 - `summary_compute_config`: cross-node text inference route for document summary generation.
 - `question_generation_config.compute_route`: cross-node text inference route for auto question generation.
 
-Both use `ComputeTextRouteConfig`:
+Both use `ComputeTextRouteConfig`. `null` or an omitted value inherits the global default; `{"mode":"local"}` forces the local model:
 
 ```json
 {
+  "mode": "custom",
   "targets": [
     {
       "node_origin": "https://192.168.1.35:1180",
@@ -86,6 +102,7 @@ Both use `ComputeTextRouteConfig`:
 
 | Field | Type | Description |
 | --- | --- | --- |
+| `mode` | String | `inherit` uses the global default, `local` forces the local model, and `custom` uses `targets`. A legacy config with targets and no mode is treated as `custom`; an empty legacy config is treated as `inherit`. |
 | `targets` | Array (up to 8 items) | Ordered inference targets. The first entry is the primary target; subsequent entries are explicit fallback nodes. `node_origin` is a paired HTTPS origin or `local`; `model_id` must match an authorized discovered model on that node (already-saved targets remain valid when a node is temporarily unreachable). |
 | `fallback_to_local` | Boolean, default `false` | Whether to fall back to the knowledge base's local model after all `targets` fail. When `false`, no local fallback occurs and the failure reason is surfaced. |
 

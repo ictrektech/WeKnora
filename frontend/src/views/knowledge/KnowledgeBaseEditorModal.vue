@@ -264,6 +264,7 @@
           :rag-enabled="formData.indexingStrategy?.vectorEnabled || formData.indexingStrategy?.keywordEnabled"
           :all-models="allModels"
           :compute-text-nodes="computeTextNodes"
+          :compute-text-defaults="computeTextDefaults"
           @update:config="handleModelConfigUpdate"
         />
       </div>
@@ -561,6 +562,7 @@
           :rag-enabled="formData.indexingStrategy?.vectorEnabled || formData.indexingStrategy?.keywordEnabled"
           :all-models="allModels"
           :compute-text-nodes="computeTextNodes"
+          :compute-text-defaults="computeTextDefaults"
           :table-metadata-instructions="formData.chunkingConfig.tableMetadataInstructions"
           @update:question-generation="handleQuestionGenerationUpdate"
           @update:auto-tag="(value) => { if (formData) formData.autoTagConfig = value }"
@@ -646,7 +648,11 @@ import {
   IMAGE_PIPELINE_SMARTOCR,
 } from '@/utils/imageProcessingConfig'
 import { imageAttrDisplay, imageAttrConditionDisplay } from '@/utils/imageAttrDisplay'
-import { listComputeTextModels, type ComputeTextNodeModels } from '@/api/system/computeText'
+import {
+  listComputeTextModels,
+  type ComputeTextDefaults,
+  type ComputeTextNodeModels,
+} from '@/api/system/computeText'
 
 // The image-attribute registry, fetched from the backend (single source of
 // truth). Falls back to the static registry until the endpoint answers.
@@ -1078,6 +1084,7 @@ const initFormData = (type: 'document' | 'faq' = 'document') => {
 
 // 加载所有模型
 const computeTextNodes = ref<ComputeTextNodeModels[]>([])
+const computeTextDefaults = ref<ComputeTextDefaults | null>(null)
 const loadAllModels = async (force = false) => {
   try {
     const [, computeRes] = await Promise.all([
@@ -1086,6 +1093,7 @@ const loadAllModels = async (force = false) => {
     ])
     allModels.value = chatResources.allModels || []
     computeTextNodes.value = computeRes.nodes || []
+    computeTextDefaults.value = computeRes.defaults || null
   } catch (error) {
     console.error('Failed to load model list:', error)
     MessagePlugin.error(t('knowledgeEditor.messages.loadModelsFailed'))

@@ -755,12 +755,14 @@ type ComputeTextTarget struct {
 }
 
 // ComputeTextRouteConfig configures cross-node text inference for a per-KB
-// ingestion task (question generation or summary). When Targets is empty,
-// standard local model settings apply. FallbackToLocal defaults to false so a
+// ingestion task (question generation or summary). Mode defaults to inherit
+// for empty legacy configs, local for an explicit local override, and custom
+// for configurations with targets. FallbackToLocal defaults to false so a
 // remote failure never silently switches to local inference unless configured.
 type ComputeTextRouteConfig struct {
-	Targets         []ComputeTextTarget `yaml:"targets,omitempty" json:"targets,omitempty"`
-	FallbackToLocal bool                `yaml:"fallback_to_local,omitempty" json:"fallback_to_local,omitempty"`
+	Mode            ComputeTextRouteMode `yaml:"mode,omitempty" json:"mode,omitempty"`
+	Targets         []ComputeTextTarget  `yaml:"targets,omitempty" json:"targets,omitempty"`
+	FallbackToLocal bool                 `yaml:"fallback_to_local,omitempty" json:"fallback_to_local,omitempty"`
 }
 
 // HasTargets reports whether at least one compute-node target is configured.
@@ -773,7 +775,7 @@ func (c *ComputeTextRouteConfig) Clone() *ComputeTextRouteConfig {
 	if c == nil {
 		return nil
 	}
-	out := &ComputeTextRouteConfig{FallbackToLocal: c.FallbackToLocal}
+	out := &ComputeTextRouteConfig{Mode: c.Mode, FallbackToLocal: c.FallbackToLocal}
 	if len(c.Targets) > 0 {
 		out.Targets = make([]ComputeTextTarget, len(c.Targets))
 		copy(out.Targets, c.Targets)

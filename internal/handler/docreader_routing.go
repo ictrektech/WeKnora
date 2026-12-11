@@ -122,10 +122,18 @@ func (h *SystemHandler) ListComputeTextModels(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	router, available := h.documentReader.(*docparser.ComputeRouter)
 	if !available {
-		c.JSON(http.StatusOK, gin.H{"available": false, "nodes": []docparser.ComputeTextNodeModels{}})
+		c.JSON(http.StatusOK, gin.H{
+			"available": false,
+			"nodes":     []docparser.ComputeTextNodeModels{},
+			"defaults":  nil,
+		})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"available": true, "nodes": router.ListDiscoveredTextModels()})
+	c.JSON(http.StatusOK, gin.H{
+		"available": true,
+		"nodes":     router.ListDiscoveredTextModels(),
+		"defaults":  router.TextDefaults(),
+	})
 }
 
 func (h *SystemHandler) GetDocReaderSharing(c *gin.Context) {

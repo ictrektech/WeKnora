@@ -29462,6 +29462,9 @@
                 "fallback_to_local": {
                     "type": "boolean"
                 },
+                "mode": {
+                    "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.ComputeTextRouteMode"
+                },
                 "targets": {
                     "type": "array",
                     "items": {
@@ -29469,6 +29472,19 @@
                     }
                 }
             }
+        },
+        "github_com_Tencent_WeKnora_internal_types.ComputeTextRouteMode": {
+            "type": "string",
+            "enum": [
+                "inherit",
+                "local",
+                "custom"
+            ],
+            "x-enum-varnames": [
+                "ComputeTextRouteInherit",
+                "ComputeTextRouteLocal",
+                "ComputeTextRouteCustom"
+            ]
         },
         "github_com_Tencent_WeKnora_internal_types.ComputeTextTarget": {
             "type": "object",
@@ -34464,22 +34480,26 @@
             "enum": [
                 "active",
                 "downloading",
-                "download_failed"
+                "download_failed",
+                "unavailable"
             ],
             "x-enum-comments": {
                 "ModelStatusActive": "Model is active",
                 "ModelStatusDownloadFailed": "Model download failed",
-                "ModelStatusDownloading": "Model is downloading"
+                "ModelStatusDownloading": "Model is downloading",
+                "ModelStatusUnavailable": "Model is not ready / not published in V-Scheduler"
             },
             "x-enum-descriptions": [
                 "Model is active",
                 "Model is downloading",
-                "Model download failed"
+                "Model download failed",
+                "Model is not ready / not published in V-Scheduler"
             ],
             "x-enum-varnames": [
                 "ModelStatusActive",
                 "ModelStatusDownloading",
-                "ModelStatusDownloadFailed"
+                "ModelStatusDownloadFailed",
+                "ModelStatusUnavailable"
             ]
         },
         "github_com_Tencent_WeKnora_internal_types.ModelType": {

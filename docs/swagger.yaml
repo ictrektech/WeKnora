@@ -2790,11 +2790,23 @@ definitions:
     properties:
       fallback_to_local:
         type: boolean
+      mode:
+        $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.ComputeTextRouteMode'
       targets:
         items:
           $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.ComputeTextTarget'
         type: array
     type: object
+  github_com_Tencent_WeKnora_internal_types.ComputeTextRouteMode:
+    enum:
+    - inherit
+    - local
+    - custom
+    type: string
+    x-enum-varnames:
+    - ComputeTextRouteInherit
+    - ComputeTextRouteLocal
+    - ComputeTextRouteCustom
   github_com_Tencent_WeKnora_internal_types.ComputeTextTarget:
     properties:
       model_id:
@@ -6830,19 +6842,23 @@ definitions:
     - active
     - downloading
     - download_failed
+    - unavailable
     type: string
     x-enum-comments:
       ModelStatusActive: Model is active
       ModelStatusDownloadFailed: Model download failed
       ModelStatusDownloading: Model is downloading
+      ModelStatusUnavailable: Model is not ready / not published in V-Scheduler
     x-enum-descriptions:
     - Model is active
     - Model is downloading
     - Model download failed
+    - Model is not ready / not published in V-Scheduler
     x-enum-varnames:
     - ModelStatusActive
     - ModelStatusDownloading
     - ModelStatusDownloadFailed
+    - ModelStatusUnavailable
   github_com_Tencent_WeKnora_internal_types.ModelType:
     enum:
     - Embedding

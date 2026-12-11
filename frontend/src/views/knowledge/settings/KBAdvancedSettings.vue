@@ -41,12 +41,13 @@
           </div>
         </div>
         <div
-          v-if="(computeTextNodes && computeTextNodes.length > 0) || (localQuestionGeneration.computeRoute?.targets && localQuestionGeneration.computeRoute.targets.length > 0)"
+          v-if="(computeTextNodes && computeTextNodes.length > 0) || (localQuestionGeneration.computeRoute?.targets && localQuestionGeneration.computeRoute.targets.length > 0) || (computeTextDefaults?.question?.targets && computeTextDefaults.question.targets.length > 0)"
           class="setting-row setting-row-vertical"
         >
-          <ComputeTextRouteSelector
+          <ComputeTextRouteBinding
             :model-value="localQuestionGeneration.computeRoute || null"
             :compute-nodes="computeTextNodes"
+            :global-default="computeTextDefaults?.question || null"
             :label="$t('system.docReaderRouting.questionComputeLabel')"
             :description="$t('system.docReaderRouting.questionComputeDescription')"
             :placeholder="$t('system.docReaderRouting.computeModelPlaceholder')"
@@ -210,8 +211,12 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import ModelSelector from '@/components/ModelSelector.vue'
-import ComputeTextRouteSelector from '@/components/ComputeTextRouteSelector.vue'
-import type { ComputeTextNodeModels, ComputeTextRouteConfig } from '@/api/system/computeText'
+import ComputeTextRouteBinding from '@/components/ComputeTextRouteBinding.vue'
+import type {
+  ComputeTextDefaults,
+  ComputeTextNodeModels,
+  ComputeTextRouteConfig,
+} from '@/api/system/computeText'
 
 interface QuestionGenerationConfig {
   modelId?: string
@@ -241,6 +246,7 @@ interface Props {
   ragEnabled?: boolean
   allModels?: any[]
   computeTextNodes?: ComputeTextNodeModels[]
+  computeTextDefaults?: ComputeTextDefaults | null
   embedded?: boolean
   tableMetadataInstructions?: string
 }

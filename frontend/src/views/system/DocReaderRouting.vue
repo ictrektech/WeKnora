@@ -92,7 +92,7 @@
                 class="node-enable-check"
                 :checked="isNodeEnabled(node)"
                 :disabled="busy || (isNodeEnabled(node) && enabledNodeCount <= 1)"
-                @change="checked => toggleNodeEnabled(node, Boolean(checked))"
+                @change="(checked: boolean) => toggleNodeEnabled(node, Boolean(checked))"
               />
               <span class="node-dot" :class="node.origin === 'local' ? 'is-online' : `is-${statusOf(node.origin)}`" />
               <div class="node-main">
@@ -177,6 +177,36 @@
             {{ t('system.docReaderRouting.addNode') }}
           </t-button>
         </template>
+
+        <section class="text-defaults-block">
+          <div class="text-defaults-head">
+            <h4>{{ t('system.docReaderRouting.globalTextDefaultsTitle') }}</h4>
+            <p>{{ t('system.docReaderRouting.globalTextDefaultsDescription') }}</p>
+          </div>
+          <p v-if="loadingComputeText" class="muted">
+            {{ t('system.globalSettings.loading') }}
+          </p>
+          <p v-else-if="!computeTextNodes.length && !config.text_defaults?.summary && !config.text_defaults?.question"
+            class="muted">
+            {{ t('system.docReaderRouting.noComputeModels') }}
+          </p>
+          <ComputeTextRouteSelector
+            :model-value="config.text_defaults?.summary || null"
+            :compute-nodes="computeTextNodes"
+            :label="t('system.docReaderRouting.summaryDefaultLabel')"
+            :description="t('system.docReaderRouting.summaryDefaultDescription')"
+            :placeholder="t('system.docReaderRouting.computeModelPlaceholder')"
+            @update:model-value="(value) => setGlobalTextDefault('summary', value)"
+          />
+          <ComputeTextRouteSelector
+            :model-value="config.text_defaults?.question || null"
+            :compute-nodes="computeTextNodes"
+            :label="t('system.docReaderRouting.questionDefaultLabel')"
+            :description="t('system.docReaderRouting.questionDefaultDescription')"
+            :placeholder="t('system.docReaderRouting.computeModelPlaceholder')"
+            @update:model-value="(value) => setGlobalTextDefault('question', value)"
+          />
+        </section>
 
         <div v-if="dirty" class="save-bar">
           <span class="dirty-hint">{{ t('common.unsavedChanges.title') }}</span>
@@ -314,6 +344,13 @@ import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { del, get, post, put } from '@/utils/request'
 import { listModels, type ModelConfig } from '@/api/model'
+import ComputeTextRouteSelector from '@/components/ComputeTextRouteSelector.vue'
+import {
+  listComputeTextModels,
+  type ComputeTextDefaults,
+  type ComputeTextNodeModels,
+  type ComputeTextRouteConfig,
+} from '@/api/system/computeText'
 
 interface TextModelInfo {
   id: string
@@ -336,6 +373,7 @@ interface RoutingConfig {
   enabled: boolean
   strategy: 'order' | 'weight'
   nodes: ComputeNodeConfig[]
+  text_defaults?: ComputeTextDefaults | null
 }
 
 interface ProbeResult {
@@ -410,7 +448,7 @@ const loadingVisionModels = ref(false)
 const loadingChatModels = ref(false)
 const busy = computed(() => loading.value || saving.value || pairing.value || savingSharing.value ||
   issuing.value || revoking.value || Boolean(revokingDeviceId.value) ||
-  loadingVisionModels.value || loadingChatModels.value)
+  loadingVisionModels.value || loadingChatModels.value || loadingComputeText.value)
 const loadError = ref('')
 const actionError = ref('')
 const activeSection = ref<'use' | 'share'>('use')
@@ -419,6 +457,8 @@ const pairingOpen = ref(false)
 const dragArmedOrigin = ref('')
 const draggingOrigin = ref('')
 const dragOverOrigin = ref('')
+const computeTextNodes = ref<ComputeTextNodeModels[]>([])
+const loadingComputeText = ref(false)
 const nodeStatus = ref<Record<string, NodeStatus>>({})
 const probeInfo = ref<Record<string, ProbeResult>>({})
 const sharing = ref<Sharing>()
@@ -488,10 +528,14 @@ function syncTopLevelEnabled(value: RoutingConfig) {
 
 function normalizeRoutingConfig(value: RoutingConfig): RoutingConfig {
   const next = clone(value)
+  if (!next.text_defaults || typeof next.text_defaults !== 'object') {
+    next.text_defaults = {}
+  }
   const remotes = next.nodes.filter(node => node.origin !== 'local')
   if (!remotes.length) {
     next.nodes = []
     next.enabled = false
+    next.text_defaults = {}
     return next
   }
   const hasExplicitNodeEnabled = next.nodes.some(node => typeof node.enabled === 'boolean')
@@ -514,6 +558,46 @@ function setRoutingConfig(value?: RoutingConfig) {
   const next = value ? normalizeRoutingConfig(value) : undefined
   config.value = next
   saved.value = next ? clone(next) : undefined
+}
+
+async function loadComputeTextCatalog() {
+  loadingComputeText.value = true
+  try {
+    const result = await listComputeTextModels()
+    computeTextNodes.value = result.nodes || []
+  } catch {
+    computeTextNodes.value = []
+  } finally {
+    loadingComputeText.value = false
+  }
+}
+
+function setGlobalTextDefault(
+  purpose: 'summary' | 'question',
+  value: ComputeTextRouteConfig | null,
+) {
+  if (!config.value) return
+  if (!config.value.text_defaults || typeof config.value.text_defaults !== 'object') {
+    config.value.text_defaults = {}
+  }
+  const route = value?.targets?.length
+    ? { ...value, mode: 'custom' as const }
+    : null
+  config.value.text_defaults[purpose] = route
+}
+
+function clearNodeFromTextDefaults(origin: string) {
+  const defaults = config.value?.text_defaults
+  if (!defaults) return
+  for (const purpose of ['summary', 'question'] as const) {
+    const route = defaults[purpose]
+    if (!route?.targets?.length) continue
+    const targets = route.targets.filter(target => target.node_origin !== origin)
+    if (targets.length === route.targets.length) continue
+    defaults[purpose] = targets.length
+      ? { ...route, mode: 'custom' as const, targets }
+      : null
+  }
 }
 
 function toSharingDraft(value: Sharing): SharingDraft {
@@ -674,6 +758,7 @@ async function probeRemoteNodes() {
         nodeStatus.value = { ...nodeStatus.value, [node.origin]: 'offline' }
       }
     }))
+    await loadComputeTextCatalog()
   } finally {
     probing.value = false
   }
@@ -701,6 +786,7 @@ async function load() {
     pairingOpen.value = false
     issued.value = undefined
     setRoutingConfig(routingResult.value.config)
+    void loadComputeTextCatalog()
     void probeRemoteNodes()
     if (sharingResult.status === 'fulfilled' && sharingResult.value.sharing) {
       setSharing(sharingResult.value.sharing)
@@ -757,6 +843,7 @@ async function pair() {
       client_origin: window.location.origin,
     })
     setRoutingConfig(result.config)
+    void loadComputeTextCatalog()
     probeInfo.value = { ...probeInfo.value, [result.node.origin]: result.node }
     nodeStatus.value = { ...nodeStatus.value, [result.node.origin]: 'online' }
     pairingCode.value = ''
@@ -771,11 +858,14 @@ async function pair() {
 
 function removeNode(node: ComputeNodeConfig) {
   if (!config.value || node.origin === 'local') return
+  clearNodeFromTextDefaults(node.origin)
+  computeTextNodes.value = computeTextNodes.value.filter(item => item.origin !== node.origin)
   const remaining = config.value.nodes.filter(item => item.origin !== node.origin)
   const hasRemote = remaining.some(item => item.origin !== 'local')
   if (!hasRemote) {
     config.value.nodes = []
     config.value.enabled = false
+    config.value.text_defaults = {}
     return
   }
   if (!remaining.some(isNodeEnabled)) {
@@ -1155,6 +1245,15 @@ onMounted(load)
 .setting-copy p { margin: 4px 0 0; color: var(--td-text-color-secondary); font-size: var(--app-text-sm); }
 .capability-block { display: grid; gap: 12px; }
 .capability-block h4 { margin: 0; font-size: var(--app-text-sm); }
+.text-defaults-block {
+  display: grid;
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid var(--td-component-border);
+  border-radius: var(--app-radius-lg);
+}
+.text-defaults-head h4 { margin: 0 0 4px; font-size: var(--app-text-sm); }
+.text-defaults-head p { margin: 0; color: var(--td-text-color-secondary); font-size: var(--app-text-sm); }
 .capability-setting {
   padding: 12px;
   border: 1px solid var(--td-component-border);

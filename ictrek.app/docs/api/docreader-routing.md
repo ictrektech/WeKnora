@@ -19,6 +19,20 @@
 - **文档摘要**（知识库设置 → 模型配置 → 摘要算力节点）：留空沿用知识库原有本机摘要模型；选择算力节点模型后，该知识库的文档摘要与重新生成摘要由所选节点执行，结果回传主节点保存和更新索引。
 - **自动问题生成**（知识库设置 → 高级设置 → 自动生成问题 → 问题生成算力节点）：留空沿用原有问题生成模型；选择算力节点模型后，该知识库的自动问题生成与重新生成问题由所选节点执行，结果回传主节点保存和入库。
 
+### 全局文本推理默认
+
+系统设置 → 算力节点 → 全局文本推理默认中，可分别为摘要和问题生成配置部署级默认路由。未在知识库中覆盖的知识库自动继承该默认；没有全局默认时仍使用本机模型。全局默认只接受远端节点和已发现模型；全局修改对新任务生效，不回写知识库配置。
+
+知识库对摘要和问题生成分别支持三种模式：
+
+| `mode` | 行为 |
+| --- | --- |
+| `inherit` | 继承对应用途的全局默认；没有全局默认时使用本机模型。 |
+| `local` | 强制使用知识库原有本机模型，忽略全局默认。 |
+| `custom` | 仅该知识库使用显式配置的节点和模型。 |
+
+路由优先级为：`custom` > `local` > `inherit` 的全局默认 > 本机模型。阶段 1 的全局默认只支持有序目标和显式兜底，不支持按权重分配。
+
 ### 繁忙重试、兜底切换与去重
 
 - 当提供方当地 V-Scheduler 返回 `429 WAIT_COMPUTE_RESOURCE`（经由算力网关映射为 gRPC `ResourceExhausted` 与 `WAIT_COMPUTE_RESOURCE` 响应头）时，主节点对该目标执行限次指数退避重试（默认最多重试 5 次，初始退避 2 秒，上限 30 秒，可通过 `HYBRAG_COMPUTE_BUSY_MAX_RETRIES`、`HYBRAG_COMPUTE_BUSY_BASE_BACKOFF_MS`、`HYBRAG_COMPUTE_BUSY_MAX_BACKOFF_MS` 调整）。提供方侧默认按模型限制跨节点并发（`HYBRAG_COMPUTE_TEXT_CONCURRENCY`，默认 `1`），降低同节点摘要与批量问题并发争抢。
@@ -38,7 +52,7 @@ VOS API 基址为 `https://<VOS_HOST>:<VOS_PORT>/app/com.ictrek.hybrag/api/v1`�
 | PUT `/system/admin/docreader-sharing` | 最多 4 KiB。可组合提交 `enabled`、`revoke:true`、`document_processing`、`document_model_id`、`text_inference`、`text_model_ids`（字符串数组）。至少指定一项变更。 | 返回当前共享状态。关闭共享时作废待兑换码；撤销清除现有授权和待兑换码。 |
 | POST `/system/admin/docreader-sharing/code` | 最多 4 KiB。必填 `origin`（当前 VOS HTTPS 基址，含实际端口）。 | 返回字符串 `code` 和 RFC 3339 `expires_at`。新码替换旧码，有效 10 分钟且仅能兑换一次。最多保存 32 个授权。 |
 | POST `/system/admin/docreader-routing/pair` | 最多 8 KiB。必填 `code`（最多 4096 字符）、当前 `revision`。可选布尔 `enable_if_empty`，默认 `false`。 | 返回 `config` 和 `node`。同地址更新凭据、保留权重。新节点权重为 1；`enable_if_empty=true` 且原列表为空时启用顺序路由，其他情况保留原有策略和启用状态。 |
-| GET `/system/compute-text-models` | 无正文（任意已登录空间成员可调用） | 返回 `{"available":true,"nodes":[{"origin":"https://...","models":[{"id":"...","name":"...","display_name":"..."}]}]}`，列出已配对且已通过「检查」发现文本模型的远端节点。未配置或不可用时 `nodes` 为空数组。 |
+| GET `/system/compute-text-models` | 无正文（任意已登录空间成员可调用） | 返回 `nodes`（已配对且已发现文本模型的远端节点）和 `defaults`（当前部署级摘要/问题生成默认）。未配置或不可用时 `nodes` 为空数组，`defaults` 为 `null`。 |
 
 路由配置如下。初始值为未启用、按顺序、空节点列表和修订 `0`。
 
@@ -48,6 +62,7 @@ VOS API 基址为 `https://<VOS_HOST>:<VOS_PORT>/app/com.ictrek.hybrag/api/v1`�
 | `enabled` | 布尔值。启用后需配置至少一个节点，关闭时保留列表并使用本机。 |
 | `strategy` | `order` 按节点顺序，`weight` 按文件数加权轮询。权重相同时轮流分配。 |
 | `nodes` | 有序数组，最多 16 个成员，地址不可重复。每项含下表字段。 |
+| `text_defaults` | 可选的部署级文本推理默认，包含 `summary` 和 `question` 两个 `ComputeTextRouteConfig`。省略该字段时保留原值；显式传 `{}` 清空。 |
 
 | 节点字段 | 定义 |
 | --- | --- |
@@ -64,7 +79,7 @@ VOS API 基址为 `https://<VOS_HOST>:<VOS_PORT>/app/com.ictrek.hybrag/api/v1`�
 
 ### 知识库跨节点文本推理配置字段
 
-知识库创建与更新接口（`POST /knowledge-bases`、`PUT /knowledge-bases/:id`、`PATCH /knowledge-bases/:id`、`GET /knowledge-bases/:id`）新增以下可选字段，均默认为 `null`（沿用原有本机模型设置）：
+知识库创建与更新接口（`POST /knowledge-bases`、`PUT /knowledge-bases/:id`、`PATCH /knowledge-bases/:id`、`GET /knowledge-bases/:id`）支持以下可选字段。字段为 `null` 或省略时默认继承全局；显式 `{"mode":"local"}` 强制本机：
 
 - `summary_compute_config`：文档摘要的跨节点文本推理路由配置。
 - `question_generation_config.compute_route`：自动问题生成的跨节点文本推理路由配置。
@@ -73,6 +88,7 @@ VOS API 基址为 `https://<VOS_HOST>:<VOS_PORT>/app/com.ictrek.hybrag/api/v1`�
 
 ```json
 {
+  "mode": "custom",
   "targets": [
     {
       "node_origin": "https://192.168.1.35:1180",
@@ -86,6 +102,7 @@ VOS API 基址为 `https://<VOS_HOST>:<VOS_PORT>/app/com.ictrek.hybrag/api/v1`�
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
+| `mode` | 字符串 | `inherit` 继承全局默认，`local` 强制本机，`custom` 使用本字段的 `targets`。旧配置省略 `mode` 且带 `targets` 时按 `custom` 处理；省略且无 `targets` 时按 `inherit` 处理。 |
 | `targets` | 数组（最多 8 项） | 按优先级排序的推理目标列表。首项为主执行目标，其余为显式备选节点。`node_origin` 为已配对节点的归一化 HTTPS 地址或 `local`；`model_id` 必须属于该节点已发现的授权模型（已保存的原目标在节点临时离线时允许保留）。 |
 | `fallback_to_local` | 布尔值，默认 `false` | 全部 `targets` 失败后是否允许回退到知识库原有本机模型。为 `false` 时不回退并直接上报失败原因。 |
 

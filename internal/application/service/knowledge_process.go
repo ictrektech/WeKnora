@@ -1703,6 +1703,7 @@ func (s *knowledgeService) getSummary(ctx context.Context,
 func (s *knowledgeService) getSummaryWithRoute(
 	ctx context.Context,
 	kb *types.KnowledgeBase,
+	route *types.ComputeTextRouteConfig,
 	knowledge *types.Knowledge,
 	chunks []*types.Chunk,
 ) (*documentSummaryResult, *ComputeTextResult, error) {
@@ -1714,7 +1715,7 @@ func (s *knowledgeService) getSummaryWithRoute(
 		ctx,
 		s.computeTextCaller(),
 		s.modelService,
-		kb.SummaryComputeConfig,
+		route,
 		kb.SummaryModelID,
 		messages,
 		opts,
@@ -1874,15 +1875,16 @@ func (s *knowledgeService) ProcessSummaryGeneration(ctx context.Context, t *asyn
 	// know it — debugging "summary stage took 60s" benefits hugely from
 	// seeing WHICH chat model was actually used (kb config drift, fall-
 	// throughs to a slow upstream, etc.).
+	summaryRoute := s.effectiveSummaryComputeRoute(kb)
 	summaryOut["model_id"] = kb.SummaryModelID
-	if kb.SummaryComputeConfig.HasTargets() {
-		summaryOut["compute_node"] = kb.SummaryComputeConfig.Targets[0].NodeOrigin
+	if summaryRoute.HasTargets() {
+		summaryOut["compute_node"] = summaryRoute.Targets[0].NodeOrigin
 	} else {
 		summaryOut["compute_node"] = docparser.ComputeNodeLocal
 	}
 	profileKB = kb
 
-	if kb.SummaryModelID == "" && !kb.SummaryComputeConfig.HasTargets() {
+	if kb.SummaryModelID == "" && !summaryRoute.HasTargets() {
 		logger.Warn(ctx, "Knowledge base summary model ID is empty, skipping summary generation")
 		_ = s.repo.UpdateKnowledgeColumn(ctx, payload.KnowledgeID, "summary_status", types.SummaryStatusFailed)
 		summaryOut["skipped"] = "no_summary_model"
@@ -2027,7 +2029,7 @@ func (s *knowledgeService) ProcessSummaryGeneration(ctx context.Context, t *asyn
 	}
 
 	// Generate summary via the KB's configured compute-node route (or local model).
-	summaryResult, computeRes, err := s.getSummaryWithRoute(ctx, kb, knowledge, textChunks)
+	summaryResult, computeRes, err := s.getSummaryWithRoute(ctx, kb, summaryRoute, knowledge, textChunks)
 	attachComputeTextTelemetry(summaryOut, computeRes, err)
 	if err != nil {
 		logger.Errorf(ctx, "Failed to generate summary for knowledge %s: %v", payload.KnowledgeID, err)
@@ -2449,7 +2451,7 @@ func (s *knowledgeService) processQuestionGenerationForKnowledge(ctx context.Con
 	// Resolve question generation model and optional compute-node route
 	processOverrides, _ := knowledge.ProcessOverrides()
 	questionGenCfg := ResolveProcessConfig(kb, processOverrides).QuestionGenerationConfig
-	questionRoute := questionGenCfg.ComputeRoute
+	questionRoute := s.effectiveQuestionComputeRoute(questionGenCfg.ComputeRoute)
 	var questionModelID string
 	if !questionRoute.HasTargets() || questionRoute.FallbackToLocal {
 		var modelErr error
@@ -2880,7 +2882,7 @@ func (s *knowledgeService) processQuestionGenerationForChunks(ctx context.Contex
 
 	processOverrides, _ := knowledge.ProcessOverrides()
 	questionGenCfg := ResolveProcessConfig(kb, processOverrides).QuestionGenerationConfig
-	questionRoute := questionGenCfg.ComputeRoute
+	questionRoute := s.effectiveQuestionComputeRoute(questionGenCfg.ComputeRoute)
 	var questionModelID string
 	if !questionRoute.HasTargets() || questionRoute.FallbackToLocal {
 		var modelErr error
@@ -3411,14 +3413,15 @@ func (s *knowledgeService) RegenerateChunkQuestions(
 	}
 	overrides, _ := knowledge.ProcessOverrides()
 	config := ResolveProcessConfig(kb, overrides).QuestionGenerationConfig
+	questionRoute := s.effectiveQuestionComputeRoute(config.ComputeRoute)
 	var questionModelID string
-	if !config.ComputeRoute.HasTargets() || config.ComputeRoute.FallbackToLocal {
+	if !questionRoute.HasTargets() || questionRoute.FallbackToLocal {
 		var modelErr error
 		questionModelID, modelErr = resolveQuestionGenerationModel(ctx, s.modelService, kb, overrides)
-		if modelErr != nil && !config.ComputeRoute.HasTargets() {
+		if modelErr != nil && !questionRoute.HasTargets() {
 			return nil, modelErr
 		}
-		if questionModelID == "" && !config.ComputeRoute.HasTargets() {
+		if questionModelID == "" && !questionRoute.HasTargets() {
 			return nil, fmt.Errorf("a chat model is required for question generation")
 		}
 	}
@@ -3440,7 +3443,7 @@ func (s *knowledgeService) RegenerateChunkQuestions(
 		count = 10
 	}
 	questions, _, err := s.generateQuestionsWithRoute(
-		ctx, config.ComputeRoute, questionModelID, chunk.Content, resolveNeighbor(chunk.PreChunkID),
+		ctx, questionRoute, questionModelID, chunk.Content, resolveNeighbor(chunk.PreChunkID),
 		resolveNeighbor(chunk.NextChunkID), knowledge.Title, count, config.CustomInstructions,
 	)
 	if err != nil {
@@ -3491,7 +3494,8 @@ func (s *knowledgeService) RegenerateKnowledgeSummary(
 	if err != nil {
 		return nil, err
 	}
-	if kb.SummaryModelID == "" && !kb.SummaryComputeConfig.HasTargets() {
+	summaryRoute := s.effectiveSummaryComputeRoute(kb)
+	if kb.SummaryModelID == "" && !summaryRoute.HasTargets() {
 		return nil, fmt.Errorf("summary model is not configured")
 	}
 	allChunks, err := s.chunkRepo.ListChunksByKnowledgeID(ctx, tenantID, knowledgeID)
@@ -3561,7 +3565,7 @@ func (s *knowledgeService) RegenerateKnowledgeSummary(
 		return knowledge, generationErr
 	}
 
-	summaryResult, _, err := s.getSummaryWithRoute(ctx, kb, knowledge, textChunks)
+	summaryResult, _, err := s.getSummaryWithRoute(ctx, kb, summaryRoute, knowledge, textChunks)
 	if err != nil {
 		return handleGenerationFailure(err)
 	}
