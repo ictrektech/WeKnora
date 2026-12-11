@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -54,6 +55,100 @@ func TestComputeRoutingWeightedAndOrdered(t *testing.T) {
 	cfg.Strategy = localComputeStrategy
 	if got := r.choose(cfg, nodes).node.Origin; got != "a" {
 		t.Fatalf("ordered route chose %s", got)
+	}
+}
+
+func TestComputeRotationSkipsUnavailableNodesAndKeepsTheirPosition(t *testing.T) {
+	rotation := &computeRotation{}
+	nodes := []computeCandidate{
+		{node: ComputeNode{Origin: "a", Weight: 80}, position: 0},
+		{node: ComputeNode{Origin: ComputeNodeLocal, Weight: 10}, position: 1},
+		{node: ComputeNode{Origin: "c", Weight: 1}, position: 2},
+	}
+	for _, step := range []struct {
+		want       string
+		eligible   []computeCandidate
+		processing bool
+	}{
+		{"a", nodes, false},
+		{"c", []computeCandidate{nodes[0], nodes[2]}, false},
+		{"a", nodes, true},
+		{"a", nodes, false},
+		{ComputeNodeLocal, nodes, false},
+		{ComputeNodeLocal, nodes, true},
+		{"c", nodes, false},
+		{"a", nodes, false},
+	} {
+		if got := rotation.choose(step.eligible, step.processing).node.Origin; got != step.want {
+			t.Fatalf("processing=%t: selected %q, want %q", step.processing, got, step.want)
+		}
+	}
+}
+
+func TestComputeRotationConcurrentSelections(t *testing.T) {
+	rotation := &computeRotation{}
+	nodes := []computeCandidate{
+		{node: ComputeNode{Origin: "a"}, position: 0},
+		{node: ComputeNode{Origin: "b"}, position: 1},
+		{node: ComputeNode{Origin: "c"}, position: 2},
+	}
+	const requests = 60
+	results := make(chan string, requests)
+	var workers sync.WaitGroup
+	for range requests {
+		workers.Go(func() { results <- rotation.choose(nodes, false).node.Origin })
+	}
+	workers.Wait()
+	close(results)
+	counts := map[string]int{}
+	for origin := range results {
+		counts[origin]++
+	}
+	for _, candidate := range nodes {
+		if counts[candidate.node.Origin] != requests/len(nodes) {
+			t.Fatalf("concurrent round robin produced %v", counts)
+		}
+	}
+}
+
+func TestComputeRotationResetsOnSaveAndReload(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "routing.json")
+	r, err := NewComputeRouter(nil, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Save(ComputeRoutingConfig{Enabled: true, Strategy: rotateComputeStrategy, Nodes: []ComputeNode{
+		{Origin: "https://192.0.2.1", Token: "private-node-token", Weight: 9},
+		{Origin: ComputeNodeLocal, Weight: 1},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, oldRotation := r.snapshotWithRotation()
+	nodes := []computeCandidate{{node: cfg.Nodes[0], position: 0}, {node: cfg.Nodes[1], position: 1}}
+	oldRotation.choose(nodes, false)
+	oldRotation.choose(nodes, true)
+	if err := r.Save(r.Config()); err != nil {
+		t.Fatal(err)
+	}
+	_, newRotation := r.snapshotWithRotation()
+	if got := oldRotation.choose(nodes, false).node.Origin; got != ComputeNodeLocal {
+		t.Fatalf("in-flight configuration selected %q, want local", got)
+	}
+	for _, processing := range []bool{false, true} {
+		if got := newRotation.choose(nodes, processing).node.Origin; got != cfg.Nodes[0].Origin {
+			t.Fatalf("saved configuration selected %q, want %q", got, cfg.Nodes[0].Origin)
+		}
+	}
+	reloaded, err := NewComputeRouter(nil, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, reloadedRotation := reloaded.snapshotWithRotation()
+	if loaded.Strategy != rotateComputeStrategy || loaded.Nodes[0].Weight != 9 {
+		t.Fatalf("stored strategy or weight lost on reload: %s / %d", loaded.Strategy, loaded.Nodes[0].Weight)
+	}
+	if got := reloadedRotation.choose(nodes, false).node.Origin; got != cfg.Nodes[0].Origin {
+		t.Fatalf("reloaded configuration selected %q, want %q", got, cfg.Nodes[0].Origin)
 	}
 }
 
@@ -334,6 +429,19 @@ func TestComputeRoutingPinnedTLSStreamsImagesAndDoesNotReplay(t *testing.T) {
 	req.FileContent = []byte("fail-after-send")
 	if result, err = r.Read(t.Context(), req); result != nil || status.Code(err) != codes.Unavailable {
 		t.Fatalf("read must fail without invoking the local backup, got result=%v error=%v", result, err)
+	}
+
+	r.config.Strategy = rotateComputeStrategy
+	req.FileContent = []byte("fixture")
+	for _, origin := range []string{remote.Origin, ComputeNodeLocal} {
+		result, err := r.Read(t.Context(), req)
+		if err != nil || result.Metadata["docreader_node"] != origin || result.Metadata["docreader_strategy"] != "rotate" {
+			t.Fatalf("round robin expected %s and rotate metadata, got result=%v error=%v", origin, result, err)
+		}
+	}
+	req.FileContent = []byte("fail-after-send")
+	if result, err = r.Read(t.Context(), req); result != nil || status.Code(err) != codes.Unavailable {
+		t.Fatalf("round robin must not replay a read after submission, got result=%v error=%v", result, err)
 	}
 }
 

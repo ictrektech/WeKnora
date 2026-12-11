@@ -248,7 +248,7 @@
                 <span class="dp-stage-name">{{ stageLabel(stage.name) }}</span>
                 <span v-if="stage.docreader_node" class="dp-muted">
                   {{ stage.docreader_node === 'local' ? t('system.docReaderRouting.local') : stage.docreader_node }}
-                  · {{ t(stage.docreader_strategy === 'weight' ? 'system.docReaderRouting.weighted' : 'system.docReaderRouting.order') }}
+                  · {{ t(computeRoutingLabels[stage.docreader_strategy ?? 'order'] ?? computeRoutingLabels.order) }}
                 </span>
                 <span v-if="stage.error_code" class="dp-stage-code">{{ stage.error_code }}</span>
               </div>
@@ -291,6 +291,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import SettingDrawer from '@/components/settings/SettingDrawer.vue'
+import { computeRoutingLabels } from '@/types/computeRouting'
 import {
   getDocumentProgress, listDocumentProgress, startDocumentWiki,
   type DocumentProgress, type DocumentProgressDetail, type DocumentProgressStatus, type WikiStartResult,

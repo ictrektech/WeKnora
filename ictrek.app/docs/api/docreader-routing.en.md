@@ -4,6 +4,12 @@ Install the full HybRAG app on both VOS machines. Open the provider’s VOS HTTP
 
 Use **Check** on paired nodes to inspect their status. The document parsing stage shows the selected node and strategy. Web imports use the local reader. Turning sharing off pauses new remote calls. Turning it back on restores existing authorizations. Consumers need new codes after all pairings are revoked.
 
+### Round-robin document routing
+
+Under **System settings → Compute nodes → Distribution**, choose **Round robin**, drag the nodes into the desired order or use the up and down buttons, then select **Save routing settings**. With three available nodes, documents go to A, B, C, A in turn. The local node takes its turn when enabled. Routing skips nodes that are disabled, unavailable, or unable to process the document. Recovered nodes rejoin at their configured position. Existing weights are available when you switch back to **By weight**.
+
+Regular parsing and eligible PDF document processing each track their own place in the list. Saving routing or restarting the app starts new allocations from the beginning. The router can skip a node before submitting the file. Errors after submission follow the existing task failure workflow. Set summary and question generation targets under **Global text inference defaults** or in the knowledge base settings.
+
 ## Document processing sharing
 
 On the provider, select an available vision model and choose **Share document processing**. On the paired consumer, select **Check**, enable **Use document processing** for that node, then save routing. The chosen node parses eligible PDFs. When multimodal recognition is enabled for a document, the same node performs OCR on scanned pages and generates image descriptions, returning executor-measured OCR and caption durations. The consumer writes the results and the trace shows where each step ran and how long it took. **Stop sharing document processing** leaves existing authorizations and DocReader sharing in place.
@@ -60,20 +66,25 @@ The initial config has routing disabled, strategy `order`, an empty node list, a
 | --- | --- |
 | `revision` | Unsigned integer returned by the last read. Reload and merge edits on conflict. |
 | `enabled` | Boolean. Enabling requires one or more nodes. Disabling preserves the list and uses the local reader. |
-| `strategy` | `order` tries nodes in configured order. `weight` uses weighted round robin by number of documents. Equal weights alternate. |
-| `nodes` | Ordered array of up to 16 nodes. Origins are unique. |
+| `strategy` | Required string. `order` starts with the first available node. `rotate` assigns documents in turn in list order. `weight` uses weighted round robin by number of documents. The initial saved strategy is `order`. A save with an omitted, null, empty, or unknown value returns HTTP 400. |
+| `nodes` | Ordered array of up to 16 remote nodes and one local node. Origins are unique. |
 | `text_defaults` | Optional deployment text inference defaults containing `summary` and `question` `ComputeTextRouteConfig` objects. Omitting the field preserves the existing values; sending `{}` clears them. |
 
 | Node field | Definition |
 | --- | --- |
 | `origin` | `local` for the local reader, or an HTTPS origin with optional port (default 443) and no path, credentials, query or fragment. Probes require a remote origin. |
-| `weight` | Integer 1–100. New nodes default to 1 in the UI. Probes omit this field. |
+| `enabled` | Optional boolean. Enabled nodes participate in routing. The local node is enabled by default, and remote nodes are normally enabled by default. A legacy config with top-level `enabled: false` and no per-node flags keeps local-only behavior. |
+| `weight` | Supply an integer from 1 to 100 when saving. New nodes default to 1 in the UI. Only `weight` routing uses this value. Probes omit this field. |
 | `document_processing` | Optional boolean, defaults to `false` and is omitted from responses when off. A remote node with `true` participates in eligible PDF document processing. The local reader participates when included in the routing group. |
 | `text_models` | Read-only cached array of authorized text models discovered during the latest **Check** or pairing (`id`, `name`, `display_name`). Preserved across routing saves. |
 | `token` | Remote pairing credential, 16–512 printable ASCII characters without spaces. An omitted or empty token retains the saved token for the same origin. Responses omit the token. Omit for the local reader. |
 | `fingerprint` | Optional SHA-256 certificate fingerprint, 64 hex characters with optional colon separators. An empty value uses system certificate trust and hostname verification. Omit for the local reader. |
 
 Each item in `engines` contains `Name` and `Description` (strings), `FileTypes` (array of file extensions), `Available` (boolean), and `UnavailableReason` (string, may be empty).
+
+To switch via the API, use GET to read the configuration, set `strategy` to `rotate` in the complete returned `config`, and submit it with PUT. Keep the current `revision` and node list. A successful response returns `config.strategy: "rotate"` and increments the revision. On HTTP 409, reload and merge your changes. Before returning to an older version that supports only the previous strategies, save `order` or `weight`.
+
+Administrators can read document progress with GET `/system/admin/runtime/documents` or a single document with GET `/system/admin/runtime/documents/{knowledge_id}`. When execution metadata is available, `data.documents[].stages[]` in the list and `data.document.stages[]` in the detail include `docreader_node` (`local` or the remote HTTPS origin) and `docreader_strategy` (`order`, `rotate`, or `weight`).
 
 `document_processing` defaults to `false`; enabling it requires a valid vision-capable `document_model_id`. `text_inference` defaults to `false`; enabling it requires a non-empty `text_model_ids` list (up to 16 active `KnowledgeQA` chat models in the current workspace). Missing, invalid, or unavailable models return HTTP 400 and preserve the saved configuration. Paired consumers can discover and invoke a capability only while provider sharing and that capability are both enabled.
 

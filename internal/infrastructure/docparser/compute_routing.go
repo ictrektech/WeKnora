@@ -31,6 +31,7 @@ import (
 const (
 	ComputeNodeLocal        = "local"
 	localComputeStrategy    = "order"
+	rotateComputeStrategy   = "rotate"
 	weightedComputeStrategy = "weight"
 	maxComputeNodes         = 16
 	ComputeProbeTimeout     = 12 * time.Second
@@ -96,13 +97,21 @@ type ComputeRouter struct {
 	config         ComputeRoutingConfig
 	scores         map[string]int
 	documentScores map[string]int
+	rotation       *computeRotation
 	Sharing        *ComputeSharing
+}
+
+type computeRotation struct {
+	mu                   sync.Mutex
+	nextParsePosition    int
+	nextDocumentPosition int
 }
 
 func NewComputeRouter(local interfaces.DocumentReader, path string) (*ComputeRouter, error) {
 	r := &ComputeRouter{
 		DocumentReader: local, path: path, scores: make(map[string]int), documentScores: make(map[string]int),
-		config: ComputeRoutingConfig{Strategy: localComputeStrategy, Nodes: []ComputeNode{}},
+		config:   ComputeRoutingConfig{Strategy: localComputeStrategy, Nodes: []ComputeNode{}},
+		rotation: &computeRotation{},
 	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -142,12 +151,17 @@ func (r *ComputeRouter) GetVersionInfo(ctx context.Context) (string, string, err
 }
 
 func (r *ComputeRouter) snapshot() ComputeRoutingConfig {
+	cfg, _ := r.snapshotWithRotation()
+	return cfg
+}
+
+func (r *ComputeRouter) snapshotWithRotation() (ComputeRoutingConfig, *computeRotation) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	cfg := r.config
 	cfg.Nodes = append(make([]ComputeNode, 0, len(cfg.Nodes)), cfg.Nodes...)
 	cfg.TextDefaults = cfg.TextDefaults.Clone()
-	return cfg
+	return cfg, r.rotation
 }
 
 // TextDefaults returns a copy of the deployment-level text inference defaults.
@@ -206,6 +220,8 @@ func (r *ComputeRouter) Save(config ComputeRoutingConfig) error {
 	r.config = config
 	clear(r.scores)
 	clear(r.documentScores)
+	// In-flight reads keep the rotation associated with their configuration.
+	r.rotation = &computeRotation{}
 	return nil
 }
 
@@ -231,8 +247,10 @@ func writeComputeConfig(path string, value any) error {
 }
 
 func normalizeComputeConfig(cfg ComputeRoutingConfig, tokens map[string]string) (ComputeRoutingConfig, error) {
-	if cfg.Strategy != localComputeStrategy && cfg.Strategy != weightedComputeStrategy {
-		return cfg, fmt.Errorf("%w: strategy must be order or weight", ErrInvalidComputeRouting)
+	switch cfg.Strategy {
+	case localComputeStrategy, rotateComputeStrategy, weightedComputeStrategy:
+	default:
+		return cfg, fmt.Errorf("%w: strategy must be order, rotate or weight", ErrInvalidComputeRouting)
 	}
 	remoteCount := 0
 	hasExplicitNodeEnabled := false
@@ -727,10 +745,11 @@ func newComputeReader(node ComputeNode) (*GRPCDocumentReader, error) {
 }
 
 type computeCandidate struct {
-	node    ComputeNode
-	reader  interfaces.DocumentReader
-	remote  *GRPCDocumentReader
-	managed *managedComputeReader
+	node     ComputeNode
+	position int
+	reader   interfaces.DocumentReader
+	remote   *GRPCDocumentReader
+	managed  *managedComputeReader
 }
 
 type managedComputeReader struct {
@@ -945,7 +964,7 @@ func sleepWithContext(ctx context.Context, d time.Duration) bool {
 }
 
 func (r *ComputeRouter) Read(ctx context.Context, req *types.ReadRequest) (*types.ReadResult, error) {
-	cfg := r.snapshot()
+	cfg, rotation := r.snapshotWithRotation()
 	if !cfg.Enabled || req.URL != "" {
 		return r.DocumentReader.Read(ctx, req)
 	}
@@ -953,14 +972,14 @@ func (r *ComputeRouter) Read(ctx context.Context, req *types.ReadRequest) (*type
 		return node.IsEnabled() && node.DocumentProcessing
 	})
 	candidates := make([]computeCandidate, 0, len(cfg.Nodes))
-	for _, node := range cfg.Nodes {
+	for position, node := range cfg.Nodes {
 		if !node.IsEnabled() {
 			continue
 		}
 		if useDocumentCompute && node.Origin != ComputeNodeLocal && !node.DocumentProcessing {
 			continue
 		}
-		candidate := computeCandidate{node: node, reader: r.DocumentReader}
+		candidate := computeCandidate{node: node, position: position, reader: r.DocumentReader}
 		if node.Origin != ComputeNodeLocal {
 			managed := &managedComputeReader{}
 			defer managed.close()
@@ -1015,7 +1034,12 @@ func (r *ComputeRouter) Read(ctx context.Context, req *types.ReadRequest) (*type
 		}
 		return nil, status.Error(codes.Unavailable, "no configured DocReader node is available for this parser and file type")
 	}
-	chosen := r.chooseForCapability(cfg, eligible, useDocumentCompute)
+	var chosen computeCandidate
+	if cfg.Strategy == rotateComputeStrategy {
+		chosen = rotation.choose(eligible, useDocumentCompute)
+	} else {
+		chosen = r.chooseForCapability(cfg, eligible, useDocumentCompute)
+	}
 	logger.Infof(ctx, "DocReader node %s selected (strategy=%s request=%s)", chosen.node.Origin, cfg.Strategy, req.RequestID)
 	var result *types.ReadResult
 	var err error
@@ -1057,6 +1081,25 @@ func engineIsSupported(engines []types.ParserEngineInfo, engineName, fileType st
 
 func (r *ComputeRouter) choose(cfg ComputeRoutingConfig, eligible []computeCandidate) computeCandidate {
 	return r.chooseForCapability(cfg, eligible, false)
+}
+
+func (r *computeRotation) choose(eligible []computeCandidate, documentProcessing bool) computeCandidate {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	nextPosition := &r.nextParsePosition
+	if documentProcessing {
+		nextPosition = &r.nextDocumentPosition
+	}
+	// Positions refer to the configured list so a skipped node keeps its place.
+	chosen := eligible[0]
+	for _, candidate := range eligible {
+		if candidate.position >= *nextPosition {
+			chosen = candidate
+			break
+		}
+	}
+	*nextPosition = chosen.position + 1
+	return chosen
 }
 
 func (r *ComputeRouter) chooseForCapability(cfg ComputeRoutingConfig, eligible []computeCandidate, documentProcessing bool) computeCandidate {

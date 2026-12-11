@@ -1,4 +1,5 @@
 import { get, post } from '@/utils/request'
+import type { ComputeRoutingStrategy } from '@/types/computeRouting'
 
 export type DocumentProgressStatus = 'all' | 'unfinished' | 'failed' | 'completed'
 export interface DocumentStageProgress {
@@ -7,7 +8,7 @@ export interface DocumentStageProgress {
   error_code?: string
   finished_at?: string
   docreader_node?: string
-  docreader_strategy?: 'order' | 'weight'
+  docreader_strategy?: ComputeRoutingStrategy
 }
 export interface DocumentProgress {
   id: string

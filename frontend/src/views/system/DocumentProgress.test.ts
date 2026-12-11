@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { fixture, flush } from '../../test-utils/vueFixture.ts'
+import { computeRoutingLabels } from '../../types/computeRouting.ts'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -10,6 +11,7 @@ function deferred<T>() {
 const page = (id = '', total = id ? 1 : 0) => ({ data: { documents: id ? [{ id }] : [], total, page: 1, page_size: 25 } })
 function dependencies(overrides: Record<string, unknown> = {}, messages: Array<{ kind: string; params?: object }> = []) {
   return {
+    '@/types/computeRouting': { computeRoutingLabels },
     'vue-i18n': { useI18n: () => ({ t: (key: string, params?: object) => {
       if (params && (key.endsWith('.started') || key.endsWith('.startError'))) messages.push({ kind: key, params })
       return key

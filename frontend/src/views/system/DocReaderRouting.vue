@@ -55,14 +55,15 @@
             </div>
             <t-radio-group :value="routeMode" :disabled="busy" theme="button" variant="outline"
               @change="onRouteModeChange">
-              <t-radio-button value="order">{{ t('system.docReaderRouting.order') }}</t-radio-button>
-              <t-radio-button value="weight">{{ t('system.docReaderRouting.weighted') }}</t-radio-button>
+              <t-radio-button v-for="(label, strategy) in computeRoutingLabels" :key="strategy" :value="strategy">
+                {{ t(label) }}
+              </t-radio-button>
             </t-radio-group>
           </div>
 
           <ul class="node-list">
             <li v-for="(node, index) in allNodes" :key="node.origin" class="node-item"
-              :draggable="routeMode === 'order' && !busy && allNodes.length > 1 && dragArmedOrigin === node.origin"
+              :draggable="canReorderNodes && !busy && allNodes.length > 1 && dragArmedOrigin === node.origin"
               :class="{
                 'is-offline': node.origin !== 'local' && statusOf(node.origin) === 'offline',
                 'is-disabled': !isNodeEnabled(node),
@@ -73,7 +74,7 @@
               @dragover.prevent="onNodeDragOver(node)"
               @drop.prevent="onNodeDrop(node)"
               @dragend="onNodeDragEnd">
-              <span v-if="routeMode === 'order'" class="drag-handle"
+              <span v-if="canReorderNodes" class="drag-handle"
                 :class="{ 'is-inactive': busy || allNodes.length <= 1 }"
                 :title="t('system.docReaderRouting.orderTitle')"
                 @mousedown="armDrag(node.origin)"
@@ -97,7 +98,7 @@
               <span class="node-dot" :class="node.origin === 'local' ? 'is-online' : `is-${statusOf(node.origin)}`" />
               <div class="node-main">
                 <div class="node-title">
-                  <span v-if="routeMode === 'order' && isNodeEnabled(node)" class="order-badge">
+                  <span v-if="canReorderNodes && isNodeEnabled(node)" class="order-badge">
                     #{{ enabledOrderIndex(node) }}
                   </span>
                   <span class="node-address" :title="node.origin">{{ nodeLabel(node) }}</span>
@@ -124,7 +125,7 @@
                 </div>
               </div>
               <div class="node-actions">
-                <template v-if="routeMode === 'order'">
+                <template v-if="canReorderNodes">
                   <t-button size="small" variant="text" shape="square"
                     :title="t('system.docReaderRouting.up')"
                     :aria-label="t('system.docReaderRouting.up')"
@@ -345,6 +346,7 @@ import { MessagePlugin } from 'tdesign-vue-next'
 import { del, get, post, put } from '@/utils/request'
 import { listModels, type ModelConfig } from '@/api/model'
 import ComputeTextRouteSelector from '@/components/ComputeTextRouteSelector.vue'
+import { computeRoutingLabels, type ComputeRoutingStrategy } from '@/types/computeRouting'
 import {
   listComputeTextModels,
   type ComputeTextDefaults,
@@ -371,7 +373,7 @@ interface ComputeNodeConfig {
 interface RoutingConfig {
   revision: number
   enabled: boolean
-  strategy: 'order' | 'weight'
+  strategy: ComputeRoutingStrategy
   nodes: ComputeNodeConfig[]
   text_defaults?: ComputeTextDefaults | null
 }
@@ -426,7 +428,6 @@ interface PairingCode {
   expires_at: string
 }
 
-type RouteMode = 'order' | 'weight'
 type NodeStatus = 'checking' | 'online' | 'offline'
 
 const maxRemoteNodes = 16
@@ -471,8 +472,10 @@ const issued = ref<PairingCode>()
 const allNodes = computed(() => config.value?.nodes ?? [])
 const remoteNodes = computed(() => allNodes.value.filter(node => node.origin !== 'local'))
 const enabledNodeCount = computed(() => allNodes.value.filter(isNodeEnabled).length)
-const routeMode = computed<RouteMode>(() => (config.value?.strategy === 'weight' ? 'weight' : 'order'))
+const routeMode = computed(() => config.value?.strategy ?? 'order')
+const canReorderNodes = computed(() => routeMode.value !== 'weight')
 const policyHint = computed(() => {
+  if (routeMode.value === 'rotate') return t('system.docReaderRouting.rotateHint')
   if (routeMode.value === 'weight') return t('system.docReaderRouting.weightedHint')
   return t('system.docReaderRouting.orderHint')
 })
@@ -732,7 +735,7 @@ function toggleNodeEnabled(node: ComputeNodeConfig, checked: boolean) {
 }
 
 function onRouteModeChange(value: string | number | boolean) {
-  if (!config.value || (value !== 'order' && value !== 'weight')) return
+  if (!config.value || (value !== 'order' && value !== 'rotate' && value !== 'weight')) return
   config.value.strategy = value
 }
 
@@ -899,7 +902,7 @@ function disarmDrag() {
 }
 
 function onNodeDragStart(node: ComputeNodeConfig, event: DragEvent) {
-  if (routeMode.value !== 'order' || busy.value || dragArmedOrigin.value !== node.origin) {
+  if (!canReorderNodes.value || busy.value || dragArmedOrigin.value !== node.origin) {
     event.preventDefault()
     return
   }
@@ -912,12 +915,12 @@ function onNodeDragStart(node: ComputeNodeConfig, event: DragEvent) {
 }
 
 function onNodeDragOver(node: ComputeNodeConfig) {
-  if (!draggingOrigin.value || routeMode.value !== 'order') return
+  if (!draggingOrigin.value || !canReorderNodes.value) return
   dragOverOrigin.value = node.origin
 }
 
 function onNodeDrop(targetNode: ComputeNodeConfig) {
-  if (!config.value || !draggingOrigin.value || draggingOrigin.value === targetNode.origin) {
+  if (!config.value || !canReorderNodes.value || !draggingOrigin.value || draggingOrigin.value === targetNode.origin) {
     onNodeDragEnd()
     return
   }
