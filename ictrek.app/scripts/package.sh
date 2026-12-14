@@ -795,7 +795,7 @@ from pathlib import Path
 
 path = Path(sys.argv[1])
 text = path.read_text(encoding="utf-8")
-text = text.replace("pull_policy: always", "pull_policy: never")
+text = text.replace("pull_policy: missing", "pull_policy: never")
 path.write_text(text, encoding="utf-8")
 PYOFFLINE
 fi

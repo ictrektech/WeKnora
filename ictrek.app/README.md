@@ -1,5 +1,11 @@
 # HybRAG VOS 应用说明
 
+## 断网冷启动 / Offline startup
+
+常规安装包使用 `pull_policy: missing` 复用本地版本镜像。冷启动时 Docker 可自动重建 `/var/run/vos/apps/com.ictrek.hybrag`。断网前请备齐所选 Profile 的镜像，并确保本地依赖可用。
+
+The standard package reuses cached versioned images. Docker can recreate the temporary runtime directory on cold boot. Offline startup requires all images for the selected profile and available local dependencies.
+
 V-Note 联动首次提示账号未关联时，请在 HybRAG「设置 → 用户信息 → 关联 VOS 账号」
 确认当前账号归属，再返回 V-Note 集成页重试。旧账号保留原有资料，不按同名自动建立
 关联。新账号只有在严格核验启用中的 VOS 用户及稳定 subject 后，才与账号创建一并

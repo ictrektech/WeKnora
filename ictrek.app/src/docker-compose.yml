@@ -1,3 +1,14 @@
+# 冷启动时 /var/run 会清空，显式声明 VOS 同路径挂载，让 Docker 可重建目录。
+x-hybrag-runtime: &hybrag-runtime
+  type: bind
+  source: /var/run/vos/apps/com.ictrek.hybrag
+  target: /var/run/vos/apps/com.ictrek.hybrag
+  bind:
+    create_host_path: true
+
+x-hybrag-runtime-volumes: &hybrag-runtime-volumes
+  - *hybrag-runtime
+
 x-hybrag-frontend-base:
   restart: unless-stopped
   networks: &id009
@@ -158,6 +169,7 @@ x-hybrag-app-base:
   - ${HYBRAG_API_PORT:-29081}:8080
   environment: *id001
   volumes: &id013
+  - *hybrag-runtime
   - ${VOS_APP_STORAGE_PATH}/runtime:/data
   - ${VOS_APP_STORAGE_PATH}/files:/data/files
   - ${VOS_APP_STORAGE_PATH}/docreader:/tmp/docreader:ro
@@ -175,6 +187,7 @@ x-hybrag-app-base:
 x-hybrag-redis-base:
   command: redis-server --appendonly yes --requirepass ${VOS_REDIS_PASSWORD:-${REDIS_PASSWORD:-hybrag-redis}}
   volumes: &id002
+  - *hybrag-runtime
   - ${VOS_APP_STORAGE_PATH}/redis:/data
   networks: &id003
     vos_default:
@@ -192,6 +205,7 @@ x-hybrag-neo4j-base:
     NEO4J_apoc_import_file_use__neo4j__config: 'true'
     NEO4JLABS_PLUGINS: '["apoc"]'
   volumes: &id006
+  - *hybrag-runtime
   - ${VOS_APP_STORAGE_PATH}/neo4j:/data
   networks: &id007
     vos_default:
@@ -218,7 +232,7 @@ services:
     - amd
     - amd-cpu
     image: ${REDIS_AMD_IMAGE}
-    pull_policy: always
+    pull_policy: missing
   hybrag-neo4j-amd:
     ports: *id004
     environment: *id005
@@ -230,7 +244,7 @@ services:
     - amd
     - amd-cpu
     image: ${NEO4J_AMD_IMAGE}
-    pull_policy: always
+    pull_policy: missing
   hybrag-redis-arm:
     command: redis-server --appendonly yes --requirepass ${VOS_REDIS_PASSWORD:-${REDIS_PASSWORD:-hybrag-redis}}
     volumes: *id002
@@ -240,7 +254,7 @@ services:
     - arm
     - arm-cpu
     image: ${REDIS_ARM_IMAGE}
-    pull_policy: always
+    pull_policy: missing
   hybrag-neo4j-arm:
     ports: *id004
     environment: *id005
@@ -252,8 +266,9 @@ services:
     - arm
     - arm-cpu
     image: ${NEO4J_ARM_IMAGE}
-    pull_policy: always
+    pull_policy: missing
   hybrag-frontend-amd:
+    volumes: *hybrag-runtime-volumes
     restart: unless-stopped
     networks: *id009
     environment: *id010
@@ -263,7 +278,7 @@ services:
     - amd
     - amd-cpu
     image: ${WEKNORA_UI_AMD_IMAGE}
-    pull_policy: always
+    pull_policy: missing
     depends_on:
       hybrag-app-amd:
         condition: service_healthy
@@ -359,7 +374,7 @@ services:
     - amd
     - amd-cpu
     image: ${WEKNORA_APP_AMD_IMAGE}
-    pull_policy: always
+    pull_policy: missing
     depends_on:
       hybrag-redis-amd:
         condition: service_started
@@ -368,6 +383,7 @@ services:
       hybrag-docreader-amd:
         condition: service_healthy
   hybrag-docreader-amd:
+    volumes: *hybrag-runtime-volumes
     restart: unless-stopped
     networks: *id015
     expose: *id016
@@ -378,8 +394,9 @@ services:
     - amd
     - amd-cpu
     image: ${WEKNORA_DOCREADER_AMD_IMAGE}
-    pull_policy: always
+    pull_policy: missing
   hybrag-frontend-arm:
+    volumes: *hybrag-runtime-volumes
     restart: unless-stopped
     networks: *id009
     environment: *id010
@@ -389,7 +406,7 @@ services:
     - arm
     - arm-cpu
     image: ${WEKNORA_UI_ARM_IMAGE}
-    pull_policy: always
+    pull_policy: missing
     depends_on:
       hybrag-app-arm:
         condition: service_healthy
@@ -485,7 +502,7 @@ services:
     - arm
     - arm-cpu
     image: ${WEKNORA_APP_ARM_IMAGE}
-    pull_policy: always
+    pull_policy: missing
     depends_on:
       hybrag-redis-arm:
         condition: service_started
@@ -494,6 +511,7 @@ services:
       hybrag-docreader-arm:
         condition: service_healthy
   hybrag-docreader-arm:
+    volumes: *hybrag-runtime-volumes
     restart: unless-stopped
     networks: *id015
     expose: *id016
@@ -504,7 +522,7 @@ services:
     - arm
     - arm-cpu
     image: ${WEKNORA_DOCREADER_ARM_IMAGE}
-    pull_policy: always
+    pull_policy: missing
 networks:
   vos_default:
     external: true
