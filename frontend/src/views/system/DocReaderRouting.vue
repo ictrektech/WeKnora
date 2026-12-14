@@ -589,20 +589,6 @@ function setGlobalTextDefault(
   config.value.text_defaults[purpose] = route
 }
 
-function clearNodeFromTextDefaults(origin: string) {
-  const defaults = config.value?.text_defaults
-  if (!defaults) return
-  for (const purpose of ['summary', 'question'] as const) {
-    const route = defaults[purpose]
-    if (!route?.targets?.length) continue
-    const targets = route.targets.filter(target => target.node_origin !== origin)
-    if (targets.length === route.targets.length) continue
-    defaults[purpose] = targets.length
-      ? { ...route, mode: 'custom' as const, targets }
-      : null
-  }
-}
-
 function toSharingDraft(value: Sharing): SharingDraft {
   return {
     enabled: value.enabled,
@@ -861,7 +847,7 @@ async function pair() {
 
 function removeNode(node: ComputeNodeConfig) {
   if (!config.value || node.origin === 'local') return
-  clearNodeFromTextDefaults(node.origin)
+  config.value.text_defaults = {}
   computeTextNodes.value = computeTextNodes.value.filter(item => item.origin !== node.origin)
   const remaining = config.value.nodes.filter(item => item.origin !== node.origin)
   const hasRemote = remaining.some(item => item.origin !== 'local')
@@ -960,6 +946,7 @@ async function saveRouting() {
     for (const node of payload.nodes) delete node.text_models
     const result = await put<{ config: RoutingConfig }>(endpoint, payload)
     setRoutingConfig(result.config)
+    void loadComputeTextCatalog()
     MessagePlugin.success(t('system.docReaderRouting.saved'))
   } catch (error) {
     actionError.value = describeRoutingError(error)
@@ -973,6 +960,7 @@ function discardRouting() {
   config.value = clone(saved.value)
   actionError.value = ''
   pairingOpen.value = false
+  void loadComputeTextCatalog()
 }
 
 function onDocumentProcessingChange(enabled: boolean) {

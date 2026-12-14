@@ -191,6 +191,7 @@ func (r *ComputeRouter) Save(config ComputeRoutingConfig) error {
 			previousTextModels[node.Origin] = copied
 		}
 	}
+	rawTextDefaults := config.TextDefaults
 	config, err := normalizeComputeConfig(config, previousTokens)
 	if err != nil {
 		return err
@@ -206,12 +207,16 @@ func (r *ComputeRouter) Save(config ComputeRoutingConfig) error {
 			}
 		}
 	}
-	if config.TextDefaults == nil {
-		config.TextDefaults = previousTextDefaults
-	}
-	config.TextDefaults, err = normalizeComputeTextDefaults(config.TextDefaults, config.Nodes, previousTextDefaults, true)
-	if err != nil {
-		return err
+	if len(config.Nodes) > 0 {
+		if rawTextDefaults == nil {
+			config.TextDefaults = previousTextDefaults
+		}
+		config.TextDefaults, err = normalizeComputeTextDefaults(config.TextDefaults, config.Nodes, previousTextDefaults, true)
+		if err != nil {
+			return err
+		}
+	} else {
+		config.TextDefaults = nil
 	}
 	config.Revision++
 	if err := writeComputeConfig(r.path, config); err != nil {

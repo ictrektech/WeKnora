@@ -536,3 +536,97 @@ func TestComputeRoutingRetriesTimedOutRemoteProbeBeforeFallback(t *testing.T) {
 		t.Fatalf("expected 2 ListEngines probe attempts, got %d", got)
 	}
 }
+
+func TestComputeRoutingSaveClearsTextDefaultsWhenRemovingLastRemoteNode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "routing.json")
+	r, err := NewComputeRouter(&localComputeTestReader{}, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	remoteA := "https://192.0.2.35:1180"
+	remoteB := "https://192.0.2.36:1180"
+	textModel := ComputeTextModelInfo{ID: "hybrag-ollama-qwen35-2b-qa", Name: "qwen3.5:2b", DisplayName: "V-Scheduler Ollama QA"}
+	defaultRoute := &types.ComputeTextRouteConfig{
+		Mode: types.ComputeTextRouteCustom,
+		Targets: []types.ComputeTextTarget{
+			{NodeOrigin: remoteA, ModelID: textModel.ID, ModelName: textModel.DisplayName},
+		},
+	}
+
+	if err := r.Save(ComputeRoutingConfig{
+		Enabled:  true,
+		Strategy: localComputeStrategy,
+		Nodes: []ComputeNode{
+			{Origin: remoteA, Token: "remote-a-secret-token", Weight: 2, TextModels: []ComputeTextModelInfo{textModel}},
+			{Origin: remoteB, Token: "remote-b-secret-token", Weight: 1, TextModels: []ComputeTextModelInfo{textModel}},
+			{Origin: ComputeNodeLocal, Weight: 1},
+		},
+		TextDefaults: &types.ComputeTextDefaults{
+			Summary:  defaultRoute.Clone(),
+			Question: defaultRoute.Clone(),
+		},
+	}); err != nil {
+		t.Fatalf("initial save failed: %v", err)
+	}
+
+	// Legacy client omitting TextDefaults while keeping remote nodes preserves previous defaults.
+	cfg := r.Config()
+	cfg.TextDefaults = nil
+	if err := r.Save(cfg); err != nil {
+		t.Fatalf("save with nil TextDefaults failed: %v", err)
+	}
+	if r.TextDefault(types.ComputeTextPurposeSummary) == nil || r.TextDefault(types.ComputeTextPurposeQuestion) == nil {
+		t.Fatalf("expected previous text defaults to be preserved when nil is omitted")
+	}
+
+	// Removing one remote node while explicitly clearing TextDefaults succeeds.
+	cfg = r.Config()
+	cfg.Nodes = []ComputeNode{
+		{Origin: remoteB, Weight: 1},
+		{Origin: ComputeNodeLocal, Weight: 1},
+	}
+	cfg.TextDefaults = &types.ComputeTextDefaults{}
+	if err := r.Save(cfg); err != nil {
+		t.Fatalf("save removing one node with empty TextDefaults failed: %v", err)
+	}
+	if r.TextDefaults() != nil {
+		t.Fatalf("expected TextDefaults to be cleared, got %+v", r.TextDefaults())
+	}
+
+	// Re-configure TextDefaults pointing to remoteB, then remove the last remote node.
+	cfg = r.Config()
+	cfg.TextDefaults = &types.ComputeTextDefaults{
+		Summary: &types.ComputeTextRouteConfig{
+			Mode: types.ComputeTextRouteCustom,
+			Targets: []types.ComputeTextTarget{
+				{NodeOrigin: remoteB, ModelID: textModel.ID, ModelName: textModel.DisplayName},
+			},
+		},
+		Question: &types.ComputeTextRouteConfig{
+			Mode: types.ComputeTextRouteCustom,
+			Targets: []types.ComputeTextTarget{
+				{NodeOrigin: remoteB, ModelID: textModel.ID, ModelName: textModel.DisplayName},
+			},
+		},
+	}
+	if err := r.Save(cfg); err != nil {
+		t.Fatalf("save setting remoteB TextDefaults failed: %v", err)
+	}
+
+	// Removing the last remote node with empty TextDefaults (as sent by the UI) must succeed
+	// and clear TextDefaults instead of restoring stale previousTextDefaults.
+	cfg = r.Config()
+	cfg.Enabled = false
+	cfg.Nodes = []ComputeNode{}
+	cfg.TextDefaults = &types.ComputeTextDefaults{}
+	if err := r.Save(cfg); err != nil {
+		t.Fatalf("save removing last remote node failed: %v", err)
+	}
+	if r.TextDefaults() != nil {
+		t.Fatalf("expected TextDefaults to be nil after removing last remote node, got %+v", r.TextDefaults())
+	}
+	if len(r.Config().Nodes) != 0 {
+		t.Fatalf("expected no nodes after removing last remote node, got %+v", r.Config().Nodes)
+	}
+}
