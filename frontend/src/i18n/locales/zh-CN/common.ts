@@ -133,6 +133,8 @@ export default {
     htmlRendered: '渲染预览',
     htmlSource: '查看源码',
     audioLoading: '加载音频中…',
+    playCitation: '播放片段',
+    noAudioTime: '无法精确定位，可播放完整录音',
     audioNotSupported: '您的浏览器不支持音频播放',
     videoNotSupported: '您的浏览器不支持视频播放'
   },

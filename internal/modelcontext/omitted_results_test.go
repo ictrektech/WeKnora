@@ -33,10 +33,10 @@ func TestAnnotateSearchNotesReportsTruncatedRetrieval(t *testing.T) {
 		"retrieval_shown":      5,
 		"retrieval_candidates": 146,
 	})
-	want := `  <subset shown="5" candidates="146">If the question asks for a count or an exhaustive list, ` +
-		`state that the provided context contains only the top 5 of 146 candidate passages at this ` +
-		`filtering stage, and do not treat these passage counts as the requested total; otherwise ` +
-		`answer normally without adding a disclaimer solely because of this truncation.</subset>`
+	want := "available excerpts may not cover every item"
+	if strings.Contains(got, "146") {
+		t.Fatal("candidate count leaked into prompt")
+	}
 	if !strings.Contains(got, want) {
 		t.Fatalf("annotated = %q\nwant subset %q", got, want)
 	}

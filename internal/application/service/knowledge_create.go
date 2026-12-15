@@ -30,14 +30,14 @@ func (s *knowledgeService) CreateKnowledgeFromFile(ctx context.Context,
 	processOverrides *types.KnowledgeProcessOverrides,
 ) (*types.Knowledge, error) {
 	return s.createKnowledgeFromFile(ctx, kbID, file, metadata, enableMultimodel, customFileName,
-		tagIDs, channel, processOverrides, nil)
+		tagIDs, channel, processOverrides, nil, "")
 }
 
 func (s *knowledgeService) createKnowledgeFromFile(ctx context.Context,
 	kbID string, file *multipart.FileHeader, metadata map[string]string, enableMultimodel *bool,
 	customFileName string, tagIDs []string, channel string,
 	processOverrides *types.KnowledgeProcessOverrides,
-	replacement *knowledgeReplacement,
+	replacement *knowledgeReplacement, voiceSource string,
 ) (*types.Knowledge, error) {
 	logger.Info(ctx, "Start creating knowledge from file")
 
@@ -121,6 +121,9 @@ func (s *knowledgeService) createKnowledgeFromFile(ctx context.Context,
 		checkParams.DataSourceID = metadata["datasource_id"]
 		checkParams.ExternalID = metadata["external_id"]
 	}
+	if voiceSource != "" {
+		checkParams = &types.KnowledgeCheckParams{Type: "voice", ExternalID: voiceSource}
+	}
 	exists, existingKnowledge, err := s.checkKnowledgeForCreation(ctx, tenantID, kbID, replacement, checkParams)
 	if err != nil {
 		logger.Errorf(ctx, "Failed to check knowledge existence: %v", err)
@@ -172,7 +175,12 @@ func (s *knowledgeService) createKnowledgeFromFile(ctx context.Context,
 		folderPath = types.NormalizeKnowledgeFolderPath(safeFolderPath)
 	}
 
-	eff, err := resolveFileImportProcessConfig(ctx, kb, getFileType(safeFilename), processOverrides, enableMultimodel)
+	var eff types.EffectiveProcessConfig
+	if voiceSource != "" {
+		eff = ResolveProcessConfig(kb, nil)
+	} else {
+		eff, err = resolveFileImportProcessConfig(ctx, kb, getFileType(safeFilename), processOverrides, enableMultimodel)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -185,6 +193,7 @@ func (s *knowledgeService) createKnowledgeFromFile(ctx context.Context,
 		KnowledgeBaseID:  kbID,
 		Type:             "file",
 		Channel:          defaultChannel(channel),
+		Source:           voiceSource,
 		Title:            safeFilename,
 		FileName:         safeFilename,
 		FolderPath:       folderPath,

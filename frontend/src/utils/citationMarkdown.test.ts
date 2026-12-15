@@ -57,3 +57,12 @@ test('a conflicting index still recovers the named document', () => {
 test('an index remains usable when document metadata is unavailable', () => {
   assert.equal(resolveCitationChunkId('2', { doc: 'Handbook' }, refs.map(({ id }) => ({ id }))), second)
 })
+
+test('adjacent references to one audio interval collapse without hiding later evidence', async () => {
+  const { extractCitationHtmlPlaceholders } = await import('./citationMarkdown.ts')
+  const timed = refs.map(r => ({ ...r, knowledge_id: 'same', source_locators: [{ type: 'time', end_ms: 2500 }] }))
+  const tag = '<kb doc="Handbook" chunk_id="DOC-1" kb_id="kb"/>'
+  const { htmlSnippets } = extractCitationHtmlPlaceholders(tag + tag.replace('DOC-1', 'DOC-2') + ' later ' + tag, timed)
+  assert.equal(htmlSnippets.length, 2)
+  assert.match(htmlSnippets[0], /citation-icon--audio/)
+})

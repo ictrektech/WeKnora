@@ -133,6 +133,8 @@ export default {
     htmlRendered: '렌더링 미리보기',
     htmlSource: '원본 보기',
     audioLoading: '오디오 로딩 중…',
+    playCitation: '구간 재생',
+    noAudioTime: '정확한 위치를 찾을 수 없습니다. 전체 녹음을 재생할 수 있습니다.',
     audioNotSupported: '브라우저가 오디오 재생을 지원하지 않습니다',
     videoNotSupported: '브라우저가 동영상 재생을 지원하지 않습니다'
   },

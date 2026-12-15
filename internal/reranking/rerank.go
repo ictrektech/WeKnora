@@ -53,6 +53,7 @@ func FallbackMinScore(explicitScope bool) float64 {
 
 // Options configures one rerank run.
 type Options struct {
+	MeetingOverview bool
 	// Threshold is the minimum model score a candidate needs.
 	Threshold float64
 	// TopK, when positive, MMR-selects at most TopK results. Otherwise every
@@ -191,6 +192,48 @@ func Rerank(
 	}
 
 	passing, outcome, effective := applyThreshold(valid, opts)
+	// Broad meeting questions or short timed transcript chunks often score below
+	// a fact-specific threshold. Only recover actual timed evidence from the
+	// authorized candidate set.
+	if len(passing) == 0 {
+		hasTimedLocator := func(candidate *types.SearchResult) bool {
+			for _, loc := range candidate.SourceLocators {
+				if loc.Type == types.SourceLocatorTime && loc.EndMs > loc.StartMs {
+					return true
+				}
+			}
+			return false
+		}
+		if opts.MeetingOverview {
+			for _, score := range valid {
+				if hasTimedLocator(res.Candidates[score.Index]) {
+					passing = append(passing, score)
+				}
+			}
+			if len(passing) > 0 {
+				outcome, effective = types.RerankOutcomeThresholdDegraded, 0
+			}
+		} else {
+			const timedFallbackMinScore = 0.05
+			bestTimed := 0.0
+			for _, score := range valid {
+				if hasTimedLocator(res.Candidates[score.Index]) && score.RelevanceScore > bestTimed {
+					bestTimed = score.RelevanceScore
+				}
+			}
+			if bestTimed >= timedFallbackMinScore {
+				minKeep := max(timedFallbackMinScore, bestTimed*0.5)
+				for _, score := range valid {
+					if hasTimedLocator(res.Candidates[score.Index]) && score.RelevanceScore >= minKeep {
+						passing = append(passing, score)
+					}
+				}
+				if len(passing) > 0 {
+					outcome, effective = types.RerankOutcomeThresholdDegraded, minKeep
+				}
+			}
+		}
+	}
 	res.Diagnostics.Outcome = outcome
 	res.Diagnostics.EffectiveThreshold = effective
 

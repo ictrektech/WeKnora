@@ -588,6 +588,8 @@ export default {
     htmlRendered: 'レンダリング表示',
     htmlSource: 'ソースを表示',
     audioLoading: '音声を読み込み中…',
+    playCitation: '区間を再生',
+    noAudioTime: '正確な位置が不明です。録音全体を再生できます。',
     audioNotSupported: 'お使いのブラウザは音声再生に対応していません',
     videoNotSupported: 'お使いのブラウザは動画再生に対応していません'
   },

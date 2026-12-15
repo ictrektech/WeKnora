@@ -1,5 +1,9 @@
 # HybRAG VOS 应用说明
 
+在 VOS「语音转写」中将校对稿和录音导入 HybRAG，支持历史记录多选、失败重试、重复检测和确认更新。点击问答引用的时间范围即可回听。 [使用说明与 API](docs/api/voice-import.md)
+
+In VOS, select a reviewed transcript or several history entries in Speech transcription to import recordings and captions into HybRAG. Retry failed items, confirm edits and play cited excerpts in answers. [Workflow and API](docs/api/voice-import.en.md)
+
 ## 断网冷启动 / Offline startup
 
 常规安装包使用 `pull_policy: missing` 复用本地版本镜像。冷启动时 Docker 可自动重建 `/var/run/vos/apps/com.ictrek.hybrag`。断网前请备齐所选 Profile 的镜像，并确保本地依赖可用。
@@ -820,3 +824,9 @@ subtree pause, managed-KB deletion and physical reclamation remain outstanding.
 The VOS package provides a private document conversion service for V-Note. Install compatible versions on the same device and associate the VOS account in HybRAG. Configure the tenant OCR parser or default vision model for scanned PDFs. See [Office/PDF conversion and private API · Office／PDF 转换与私有接口](docs/vnote-document-conversion.md).
 
 VOS 安装包为 V-Note 提供私有文档转换服务。请在同一设备安装兼容版本并在 HybRAG 关联 VOS 账号。扫描 PDF 使用租户配置的 OCR 解析器或默认视觉模型。接口、存储和升级说明见上方文档。
+
+### 音频引用 / Audio citations
+
+导入 V-Voice 转写后，等文档显示已可问答，再选择知识库提问。打开带波形标记的引用，选择「播放片段」回听。回听范围取决于转写提供的时间信息。无有效时间戳时可播放整段录音。HybRAG 直接上传录音需先配置语音识别模型。
+
+After importing from V-Voice, wait until indexing finishes and select the knowledge base. Open a waveform citation and select Play clip. Timing depends on the transcript. When no reliable timestamps are available, play the full recording. Direct uploads to HybRAG require a configured speech recognition model.

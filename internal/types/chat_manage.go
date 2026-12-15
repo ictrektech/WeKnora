@@ -264,10 +264,33 @@ type ChatManage struct {
 // user web search is unavailable. All other intents delegate to
 // QueryIntent.NeedsKBRetrieval().
 func (c *ChatManage) NeedsRetrieval() bool {
+	// A follow-up can ask for a new fact absent from chat history.
+	if (c.Intent == IntentFollowUp || c.IsMeetingOverview()) &&
+		HasKnowledgeRetrievalScope(c.SearchTargets, c.KnowledgeBaseIDs, c.KnowledgeIDs) {
+		return true
+	}
 	if c.Intent == IntentWebSearch {
 		return c.WebSearchEnabled
 	}
 	return c.Intent.NeedsKBRetrieval()
+}
+
+// IsMeetingOverview excludes requests to summarize the chat itself.
+func (c *ChatManage) IsMeetingOverview() bool {
+	q := strings.ToLower(c.Query)
+	if q == "" {
+		q = strings.ToLower(c.RewriteQuery)
+	}
+	contains := func(terms ...string) bool {
+		for _, term := range terms {
+			if strings.Contains(q, term) {
+				return true
+			}
+		}
+		return false
+	}
+	return contains("会议", "录音", "會議", "錄音", "meeting", "recording", "transcript") &&
+		contains("总结", "總結", "概括", "概述", "摘要", "汇总", "纪要", "待办", "待辦", "行动项", "哪些事项", "summar", "overview", "minutes", "action items", "recap")
 }
 
 // NormalizeQueryIntent maps a model-produced intent label onto a known

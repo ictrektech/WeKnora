@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -81,17 +82,21 @@ func transcriptWithSegments(result *asr.TranscriptionResult) (string, []types.So
 		}
 		n := len([]rune(text))
 		sb.WriteString(text)
+		if math.IsNaN(seg.Start) || math.IsNaN(seg.End) || seg.End > 1e8 || seg.Start < 0 || math.Round(seg.End*1000) <= math.Round(seg.Start*1000) || (result.Duration > 0 && seg.End > result.Duration+0.5) {
+			pos += n
+			continue
+		}
 		blocks = append(blocks, types.SourceBlock{
 			Start: pos, End: pos + n,
 			Locator: types.SourceLocator{
 				Type:    types.SourceLocatorTime,
-				StartMs: int64(seg.Start * 1000),
-				EndMs:   int64(seg.End * 1000),
+				StartMs: int64(math.Round(seg.Start * 1000)),
+				EndMs:   int64(math.Round(seg.End * 1000)),
 			},
 		})
 		pos += n
 	}
-	if len(blocks) == 0 {
+	if sb.Len() == 0 {
 		return result.Text, nil
 	}
 	return sb.String(), blocks

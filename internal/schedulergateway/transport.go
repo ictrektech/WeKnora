@@ -31,7 +31,7 @@ func CatalogGateway() string {
 
 func (wrapper transport) RoundTrip(request *http.Request) (*http.Response, error) {
 	allowed := request.Method == http.MethodGet && request.URL.Path == "/v1/models" || request.Method == http.MethodPost &&
-		(request.URL.Path == "/v1/chat/completions" || request.URL.Path == "/v1/embeddings" || request.URL.Path == "/v1/rerank")
+		(request.URL.Path == "/v1/chat/completions" || request.URL.Path == "/v1/embeddings" || request.URL.Path == "/v1/rerank" || request.URL.Path == "/v1/audio/transcriptions")
 	if wrapper.localGateway != "" {
 		if Backend() != "scheduler" || os.Getenv("ICTREK_DEV_PROFILE") != "scheduler" || !allowed ||
 			request.URL.Scheme+"://"+request.URL.Host+"/v1" != wrapper.localGateway || CatalogGateway() != wrapper.localGateway {

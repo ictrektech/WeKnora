@@ -120,6 +120,7 @@ func (p *PluginRerank) OnEvent(ctx context.Context,
 	p.skipDisabledGeneratedQuestions(ctx, chatManage.SearchResult)
 
 	opts := reranking.Options{
+		MeetingOverview:  chatManage.IsMeetingOverview() && !chatManage.SearchTargets.HasRecallThresholdOverride(),
 		Threshold:        chatManage.RerankThreshold,
 		TopK:             max(1, chatManage.RerankTopK),
 		MaxCandidates:    max(reranking.DefaultMaxCandidates, chatManage.RerankTopK),

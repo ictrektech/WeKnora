@@ -426,6 +426,9 @@ func (s *knowledgeBaseService) isSearchableChunk(chunk *types.Chunk) bool {
 	if chunk == nil || !chunk.IsEnabled {
 		return false
 	}
+	if isTimedSummaryChunk(chunk) {
+		return false
+	}
 	// An edit is persisted before its retrieval artifacts are synchronized.
 	// Do not hydrate stale vector hits while that synchronization is pending or
 	// failed. Empty is accepted for legacy rows created before index_status.

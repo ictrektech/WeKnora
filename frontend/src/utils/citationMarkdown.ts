@@ -37,6 +37,7 @@ export type CitationKnowledgeRef = {
   knowledge_title?: string
   knowledge_filename?: string
   chunk_index?: number
+  source_locators?: { type: string; start_ms?: number; end_ms?: number }[]
   chunk_type?: string
   knowledge_base_id?: string
 }
@@ -179,11 +180,17 @@ export function preprocessCitationTags(
       const chunkId = resolveCitationChunkId(rawChunkId, { doc, kbId }, refs)
       if (!doc || !chunkId) return ''
 
+      const ref = refs?.find(r => r.id === chunkId)
+      const time = ref?.source_locators?.find(l => l.type === 'time' && (l.end_ms ?? 0) > (l.start_ms ?? 0))
+      const audio = time || /\.(wav|mp3|m4a|flac|ogg|webm)$/i.test(ref?.knowledge_filename || doc)
+      const icon = audio ? 'audio' : 'book'
+      const range = time && ref?.knowledge_id
+        ? ` data-audio-range="${escapeHtml(ref.knowledge_id)}:${Number(time.start_ms ?? 0)}:${Number(time.end_ms)}"` : ''
       const safeDoc = escapeHtml(doc)
       const safeKbId = escapeHtml(kbId)
       const safeChunkId = escapeHtml(chunkId)
       const displayDoc = escapeHtml(truncateMiddle(doc))
-      return `<span class="citation citation-kb" data-kb-id="${safeKbId}" data-chunk-id="${safeChunkId}" data-doc="${safeDoc}" role="button" tabindex="0"><span class="citation-icon citation-icon--book" aria-hidden="true"></span><span class="citation-text">${displayDoc}</span><span class="citation-tip"><span class="tip-loading">…</span></span></span>`
+      return `<span class="citation citation-kb"${range} data-kb-id="${safeKbId}" data-chunk-id="${safeChunkId}" data-doc="${safeDoc}" role="button" tabindex="0"><span class="citation-icon citation-icon--${icon}" aria-hidden="true"></span><span class="citation-text">${displayDoc}</span><span class="citation-tip"><span class="tip-loading">…</span></span></span>`
     })
     .replace(/\[\[([^\]]+)\]\]/g, (match, inner: string) => {
       const pipeIdx = inner.indexOf('|')
@@ -214,8 +221,18 @@ export function extractCitationHtmlPlaceholders(
     return `@@WEKNORA_HTML_PLACEHOLDER_${idx}@@`
   }
 
+  // Collapse adjacent duplicates only. A later sentence can cite the same evidence.
+  let previous = ''
+  let end = 0
   const content = contentStr
-    .replace(KB_WEB_TAG_RE, (match) => storeHtml(preprocessCitationTags(match, refs)))
+    .replace(KB_WEB_TAG_RE, (match, offset: number) => {
+      const html = preprocessCitationTags(match, refs)
+      const key = html.match(/data-audio-range="([^"]+)"/)?.[1]
+      const repeated = key && key === previous && !contentStr.slice(end, offset).trim()
+      previous = key ?? ''
+      end = offset + match.length
+      return repeated ? '' : storeHtml(html)
+    })
     .replace(/\[\[([^\]]+)\]\]/g, (match) => storeHtml(preprocessCitationTags(match, refs)))
 
   return { content, htmlSnippets }

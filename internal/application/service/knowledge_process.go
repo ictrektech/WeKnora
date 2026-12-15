@@ -1978,6 +1978,7 @@ func (s *knowledgeService) ProcessSummaryGeneration(ctx context.Context, t *asyn
 	sort.Slice(textChunks, func(i, j int) bool {
 		return textChunks[i].ChunkIndex < textChunks[j].ChunkIndex
 	})
+	timedSummary := chunksHaveTimedSourceLocators(textChunks)
 
 	summaryMetadataVersion := string(knowledge.CustomMetadata)
 	handleRetryableSummaryFailure := func(generationErr error) error {
@@ -2115,6 +2116,7 @@ func (s *knowledgeService) ProcessSummaryGeneration(ctx context.Context, t *asyn
 			summaryChunk = existingSummaries[0]
 			summaryChunk.Content = summaryChunkContent
 			summaryChunk.IsEnabled = true
+			markTimedSummaryChunk(summaryChunk, timedSummary)
 			summaryChunk.UpdatedAt = time.Now()
 			if err := s.chunkRepo.UpdateChunk(ctx, summaryChunk); err != nil {
 				logger.Errorf(ctx, "Failed to update summary chunk: %v", err)
@@ -2137,6 +2139,7 @@ func (s *knowledgeService) ProcessSummaryGeneration(ctx context.Context, t *asyn
 				ChunkType:       types.ChunkTypeSummary,
 				ParentChunkID:   textChunks[0].ID,
 			}
+			markTimedSummaryChunk(summaryChunk, timedSummary)
 			if err := s.chunkRepo.CreateChunks(ctx, []*types.Chunk{summaryChunk}); err != nil {
 				logger.Errorf(ctx, "Failed to create summary chunk: %v", err)
 				summaryErr = err
@@ -2168,24 +2171,40 @@ func (s *knowledgeService) ProcessSummaryGeneration(ctx context.Context, t *asyn
 			return fmt.Errorf("failed to get embedding model: %w", err)
 		}
 
-		indexInfo := []*types.IndexInfo{{
-			Content:         summaryChunk.Content,
-			SourceID:        summaryChunk.ID,
-			SourceType:      types.ChunkSourceType,
-			ChunkID:         summaryChunk.ID,
-			KnowledgeID:     knowledge.ID,
-			KnowledgeBaseID: knowledge.KnowledgeBaseID,
-			IsEnabled:       true,
-		}}
+		if timedSummary {
+			// A timed transcript summary has no audio range of its own. Keep the
+			// summary chunk for the document overview but out of retrieval so
+			// answers cite playable transcript chunks.
+			if len(existingSummaries) > 0 {
+				if err := retrieveEngine.DeleteByChunkIDList(
+					ctx, []string{summaryChunk.ID}, embeddingModel.GetDimensions(), kb.Type); err != nil {
+					logger.Errorf(ctx, "Failed to remove stale summary index: %v", err)
+					summaryErr = err
+					return fmt.Errorf("failed to remove stale summary index: %w", err)
+				}
+			}
+			logger.Infof(ctx, "Skipped indexing summary chunk for timed transcript knowledge: %s", payload.KnowledgeID)
+			summaryOut["summary_chunk_indexed"] = false
+		} else {
+			indexInfo := []*types.IndexInfo{{
+				Content:         summaryChunk.Content,
+				SourceID:        summaryChunk.ID,
+				SourceType:      types.ChunkSourceType,
+				ChunkID:         summaryChunk.ID,
+				KnowledgeID:     knowledge.ID,
+				KnowledgeBaseID: knowledge.KnowledgeBaseID,
+				IsEnabled:       true,
+			}}
 
-		if err := retrieveEngine.BatchIndex(ctx, embeddingModel, indexInfo); err != nil {
-			logger.Errorf(ctx, "Failed to index summary chunk: %v", err)
-			summaryErr = err
-			return fmt.Errorf("failed to index summary chunk: %w", err)
+			if err := retrieveEngine.BatchIndex(ctx, embeddingModel, indexInfo); err != nil {
+				logger.Errorf(ctx, "Failed to index summary chunk: %v", err)
+				summaryErr = err
+				return fmt.Errorf("failed to index summary chunk: %w", err)
+			}
+
+			logger.Infof(ctx, "Successfully created and indexed summary chunk for knowledge: %s", payload.KnowledgeID)
+			summaryOut["summary_chunk_indexed"] = true
 		}
-
-		logger.Infof(ctx, "Successfully created and indexed summary chunk for knowledge: %s", payload.KnowledgeID)
-		summaryOut["summary_chunk_indexed"] = true
 	}
 
 	logger.Infof(ctx, "Successfully generated summary for knowledge: %s", payload.KnowledgeID)
@@ -3590,6 +3609,7 @@ func (s *knowledgeService) RegenerateKnowledgeSummary(
 	summaryChunkContent := buildSummaryChunkContent(summary, summaryResult.Profile)
 	defer func() { _ = requestKnowledgeBaseProfileRefresh(ctx, s.task, kb, false) }()
 	if kb.NeedsEmbeddingModel() {
+		timedSummary := chunksHaveTimedSourceLocators(allChunks)
 		maxIndex := 0
 		for _, chunk := range allChunks {
 			if chunk.ChunkIndex > maxIndex {
@@ -3612,6 +3632,7 @@ func (s *knowledgeService) RegenerateKnowledgeSummary(
 			chunk.Content = summaryChunkContent
 			chunk.SourceContent = chunk.Content
 			chunk.IsEnabled = true
+			markTimedSummaryChunk(chunk, timedSummary)
 			chunk.UpdatedAt = time.Now()
 			if err := s.chunkRepo.UpdateChunk(ctx, chunk); err != nil {
 				return nil, err
@@ -3625,6 +3646,7 @@ func (s *knowledgeService) RegenerateKnowledgeSummary(
 				ChunkIndex: maxIndex + 1, IsEnabled: true, ChunkType: types.ChunkTypeSummary,
 				ParentChunkID: textChunks[0].ID, CreatedAt: time.Now(), UpdatedAt: time.Now(),
 			}
+			markTimedSummaryChunk(summaryChunk, timedSummary)
 			if err := s.chunkRepo.CreateChunks(ctx, []*types.Chunk{summaryChunk}); err != nil {
 				return nil, err
 			}
@@ -4146,6 +4168,9 @@ func (s *knowledgeService) updateChunkVector(ctx context.Context, kbID string, c
 		}
 		ids = append(ids, chunk.ID)
 		if !chunk.IsEnabled || chunk.ChunkType == types.ChunkTypeParentText {
+			continue
+		}
+		if isTimedSummaryChunk(chunk) {
 			continue
 		}
 		knowledge := knowledgeCache[chunk.KnowledgeID]
@@ -4793,7 +4818,11 @@ func (s *knowledgeService) ProcessDocument(ctx context.Context, t *asynq.Task) e
 	}
 
 	// 检查音频ASR配置（仅对文件导入）
-	if payload.FilePath != "" && IsAudioType(payload.FileType) && !eff.ASRConfig.IsASREnabled() {
+	voice, voiceErr := voiceReadResult(knowledge)
+	if voiceErr != nil {
+		return voiceErr
+	}
+	if voice == nil && payload.FilePath != "" && IsAudioType(payload.FileType) && !eff.ASRConfig.IsASREnabled() {
 		logger.GetLogger(ctx).WithField("knowledge_id", knowledge.ID).
 			Errorf("processDocument audio without ASR model configured")
 		knowledge.ParseStatus = "failed"
@@ -4818,7 +4847,9 @@ func (s *knowledgeService) ProcessDocument(ctx context.Context, t *asynq.Task) e
 	var convertResult *types.ReadResult
 	var chunks []types.ParsedChunk
 
-	if parseArtifact != nil {
+	if voice != nil {
+		convertResult = voice
+	} else if parseArtifact != nil {
 		s.beginStage(ctx, knowledge.ID, types.StageDocReader, types.JSONMap{
 			"file_name":   payload.FileName,
 			"file_type":   payload.FileType,
@@ -5144,6 +5175,13 @@ func (s *knowledgeService) ProcessDocument(ctx context.Context, t *asynq.Task) e
 	// HTML tables were normalized before image resolution above.
 	chunkCfg := buildSplitterConfigFromChunking(eff.ChunkingConfig)
 	chunkStarted := time.Now()
+	var timedBlocks []types.SourceBlock
+	if convertResult != nil && len(sourceBlocks) > 0 {
+		// Timed blocks were recorded against the parser's markdown. Use the
+		// rewritten text so caption boundaries stay aligned with the content
+		// that will actually be chunked.
+		timedBlocks = timedSourceBlocks(sourceloc.RemapBlocks(sourceBlocks, parsedMarkdown, convertResult.MarkdownContent))
+	}
 
 	multimodalImages := imagesForMultimodal(storedImages)
 	processOpts := ProcessChunksOptions{
@@ -5161,18 +5199,6 @@ func (s *knowledgeService) ProcessDocument(ctx context.Context, t *asynq.Task) e
 	if eff.ChunkingConfig.EnableParentChild {
 		parentCfg, childCfg := buildParentChildConfigs(eff.ChunkingConfig, chunkCfg)
 		pcResult := chunker.SplitParentChild(convertResult.MarkdownContent, parentCfg, childCfg)
-		chunks = make([]types.ParsedChunk, len(pcResult.Children))
-		for i, c := range pcResult.Children {
-			chunks[i] = types.ParsedChunk{
-				Content:        c.Content,
-				ContextHeader:  c.ContextHeader,
-				Seq:            c.Seq,
-				Start:          c.Start,
-				End:            c.End,
-				ParentIndex:    c.ParentIndex,
-				SourceLocators: sourceIndex.Locators(c.Start, c.End),
-			}
-		}
 		parentChunks := make([]types.ParsedParentChunk, len(pcResult.Parents))
 		for i, p := range pcResult.Parents {
 			parentChunks[i] = types.ParsedParentChunk{
@@ -5180,11 +5206,47 @@ func (s *knowledgeService) ProcessDocument(ctx context.Context, t *asynq.Task) e
 				SourceLocators: sourceIndex.Locators(p.Start, p.End),
 			}
 		}
+		if len(timedBlocks) > 0 {
+			// Keep a caption inside one child so its citation plays the words
+			// that were retrieved. Parents may still span the whole recording.
+			timed := splitTimedChunks(convertResult.MarkdownContent, timedBlocks, childCfg)
+			if len(timed) > 0 {
+				chunks = make([]types.ParsedChunk, len(timed))
+				for i, c := range timed {
+					chunks[i] = types.ParsedChunk{
+						Content:        c.Content,
+						ContextHeader:  c.ContextHeader,
+						Seq:            i,
+						Start:          c.Start,
+						End:            c.End,
+						ParentIndex:    parentIndexForTimedChunk(c, parentChunks),
+						SourceLocators: sourceIndex.Locators(c.Start, c.End),
+					}
+				}
+			}
+		}
+		if len(chunks) == 0 {
+			chunks = make([]types.ParsedChunk, len(pcResult.Children))
+			for i, c := range pcResult.Children {
+				chunks[i] = types.ParsedChunk{
+					Content:        c.Content,
+					ContextHeader:  c.ContextHeader,
+					Seq:            c.Seq,
+					Start:          c.Start,
+					End:            c.End,
+					ParentIndex:    c.ParentIndex,
+					SourceLocators: sourceIndex.Locators(c.Start, c.End),
+				}
+			}
+		}
 		processOpts.ParentChunks = parentChunks
 		logger.Infof(ctx, "Split document into %d parent + %d child chunks for knowledge %s",
-			len(pcResult.Parents), len(pcResult.Children), knowledge.ID)
+			len(pcResult.Parents), len(chunks), knowledge.ID)
 	} else {
-		splitChunks := chunker.Split(convertResult.MarkdownContent, chunkCfg)
+		splitChunks := splitTimedChunks(convertResult.MarkdownContent, timedBlocks, chunkCfg)
+		if len(splitChunks) == 0 {
+			splitChunks = chunker.Split(convertResult.MarkdownContent, chunkCfg)
+		}
 		chunks = make([]types.ParsedChunk, len(splitChunks))
 		for i, c := range splitChunks {
 			chunks[i] = types.ParsedChunk{

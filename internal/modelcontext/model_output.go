@@ -425,11 +425,9 @@ func annotateSearchNotes(output string, data map[string]interface{}) string {
 		// incomplete" would add a disclaimer to ordinary factual answers that
 		// the subset does not affect. Only counting and exhaustive-list
 		// questions have to report the scope of what was read.
-		fmt.Fprintf(&b, "  <subset shown=\"%d\" candidates=\"%d\">If the question asks for a count or an "+
-			"exhaustive list, state that the provided context contains only the top %d of %d candidate "+
-			"passages at this filtering stage, and do not treat these passage counts as the requested "+
-			"total; otherwise answer normally without adding a disclaimer solely because of this "+
-			"truncation.</subset>\n", shown, candidates, shown, candidates)
+		b.WriteString("  <subset>If the question asks for a count or an exhaustive list, " +
+			"state that the available excerpts may not cover every item. Do not report internal " +
+			"retrieval counts or filtering details; otherwise answer normally without adding a disclaimer.</subset>\n")
 	}
 	for _, failure := range failures {
 		fmt.Fprintf(&b, "  <partial_failure>%s — these knowledge bases were not searched.</partial_failure>\n",

@@ -133,6 +133,8 @@ export default {
     htmlRendered: 'Отображение',
     htmlSource: 'Исходный код',
     audioLoading: 'Загрузка аудио…',
+    playCitation: 'Воспроизвести фрагмент',
+    noAudioTime: 'Точное время неизвестно. Доступна полная запись.',
     audioNotSupported: 'Ваш браузер не поддерживает воспроизведение аудио',
     videoNotSupported: 'Ваш браузер не поддерживает воспроизведение видео'
   },

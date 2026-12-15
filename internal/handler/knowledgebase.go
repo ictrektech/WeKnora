@@ -684,6 +684,26 @@ func (h *KnowledgeBaseHandler) ListKnowledgeBases(c *gin.Context) {
 	}
 	kbs = filterKnowledgeBasesForAPIKeyScope(ctx, kbs)
 
+	if c.Query("voice_targets") == "1" {
+		caller := types.CallerFromContext(ctx)
+		targets := make([]gin.H, 0)
+		for _, kb := range kbs {
+			if kb.IsTemporary || kb.VNoteRootID != "" || (kb.Type != "" && kb.Type != "document") || kb.TenantID != caller.TenantID {
+				continue
+			}
+			if middleware.EvaluateOwnershipOrRole(ctx, h.cfg, types.TenantRoleAdmin, func() (string, error) { return kb.CreatorID, nil }) != nil {
+				continue
+			}
+			grant, e := access.ResolveKB(ctx, middleware.KBAccessRequest(c), kb, types.OrgRoleEditor, nil, nil)
+			if e == nil && access.RequireKBWrite(grant.Context(ctx), kb) == nil {
+				targets = append(targets, gin.H{"id": kb.ID, "name": kb.Name})
+			}
+		}
+		c.Header("Cache-Control", "no-store")
+		c.JSON(http.StatusOK, gin.H{"voice_targets": targets})
+		return
+	}
+
 	// Get share counts for all knowledge bases
 	if len(kbs) > 0 && h.kbShareService != nil {
 		kbIDs := make([]string, len(kbs))

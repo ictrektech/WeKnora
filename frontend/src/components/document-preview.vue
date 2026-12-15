@@ -1,5 +1,6 @@
 // @ts-nocheck
 <script setup lang="ts">
+import { citationInterval, cueCitation } from '@/utils/audioCitation';
 import { indexEmbeddedSourceImages } from '@/utils/sourceImage';
 import { ref, shallowRef, watch, onMounted, onUnmounted, onErrorCaptured, nextTick, defineAsyncComponent } from 'vue';
 import { getKnowledgeDetails, listKnowledgeFiles, previewKnowledgeFile } from '@/api/knowledge-base/index';
@@ -755,12 +756,16 @@ type ImageMark = { left: number; top: number; width: number; height: number };
 const imageMarks = ref<ImageMark[]>([]);
 const audioQuote = ref('');
 const audioRange = ref('');
+const playCitation = shallowRef<() => void>();
+const citationError = ref(false);
 let clearLocate: Array<() => void> = [];
 
 function clearLocateMarks() {
   for (const clear of clearLocate) clear();
   clearLocate = [];
   imageMarks.value = [];
+  playCitation.value = undefined;
+  citationError.value = false;
   audioQuote.value = '';
   audioRange.value = '';
 }
@@ -1055,21 +1060,14 @@ function formatClock(ms: number): string {
 
 function locateAudio(request: SourceLocateRequest): SourceLocateResult {
   const audio = previewContent.value as HTMLAudioElement | null;
-  const loc = request.locators.find((l) => l.type === 'time' && (l.end_ms || 0) > (l.start_ms || 0));
-  if (!audio || !loc) return NOT_FOUND;
-  // Seek only; playback stays the reader's choice.
-  const seek = () => {
-    audio.currentTime = (loc.start_ms || 0) / 1000;
-  };
-  if (audio.readyState >= 1) {
-    seek();
-  } else {
-    // A newer locate clears this, so an older citation cannot win the seek.
-    audio.addEventListener('loadedmetadata', seek, { once: true });
-    clearLocate.push(() => audio.removeEventListener('loadedmetadata', seek));
-  }
-  audioRange.value = `${formatClock(loc.start_ms || 0)} – ${formatClock(loc.end_ms || 0)}`;
-  audioQuote.value = loc.quote || '';
+  const interval = citationInterval(request.locators);
+  if (!audio || !interval) return NOT_FOUND;
+  const { start, end, quote } = interval;
+  audioRange.value = `${formatClock(start * 1000)} – ${formatClock(end * 1000)}`;
+  audioQuote.value = quote || '';
+  const cue = cueCitation(audio, start, end, () => { audioRange.value = ''; });
+  playCitation.value = () => cue.play().catch(() => { citationError.value = true; });
+  clearLocate.push(cue.dispose);
   return { found: true, precise: true };
 }
 
@@ -1257,9 +1255,14 @@ onUnmounted(() => {
           {{ $t('preview.audioNotSupported') }}
         </audio>
         <div v-if="audioRange" class="audio-locate">
-          <span class="audio-locate__time">{{ audioRange }}</span>
+          <t-button variant="outline" class="audio-locate__time" @click="playCitation?.()">
+            <template #icon><t-icon name="play-circle" /></template>
+            {{ $t('preview.playCitation') }} {{ audioRange }}
+          </t-button>
+          <p v-if="citationError" role="alert">{{ $t('preview.audioNotSupported') }}</p>
           <p v-if="audioQuote" class="audio-locate__quote">{{ audioQuote }}</p>
         </div>
+        <p v-else-if="locate">{{ $t('preview.noAudioTime') }}</p>
       </div>
     </div>
 

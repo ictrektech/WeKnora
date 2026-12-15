@@ -36,7 +36,7 @@ func TestLocalDevGatewayIsolation(t *testing.T) {
 	if client == original || client.Timeout != original.Timeout {
 		t.Fatal("local transport missing or caller timeout changed")
 	}
-	for _, path := range []string{"models", "chat/completions", "embeddings", "rerank"} {
+	for _, path := range []string{"models", "chat/completions", "embeddings", "rerank", "audio/transcriptions"} {
 		method := http.MethodPost
 		if path == "models" {
 			method = http.MethodGet

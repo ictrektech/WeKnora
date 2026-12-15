@@ -112,7 +112,18 @@ func TestLongLivedTransportReloadsRotationAndRejectsOtherOrigins(t *testing.T) {
 	if observed[0] != "Bearer "+fixtureBinding(1, "a").Token || observed[1] != "Bearer "+fixtureBinding(2, "b").Token || request.Header.Get("Authorization") != "Bearer old-row-key" {
 		t.Fatal("rotation or caller-header isolation failed")
 	}
-	for _, url := range []string{"http://untrusted/v1/embeddings", "http://v-router:8080/v1/embeddings", "http://v-router:8080/api/admin", "https://v-router:8080/v1/embeddings"} {
+	asrReq := httptest.NewRequest(http.MethodPost, Gateway+"/audio/transcriptions", strings.NewReader("audio"))
+	asrReq.Header.Set("Authorization", "Bearer old-asr-key")
+	if _, err := wrapper.RoundTrip(asrReq); err != nil {
+		t.Fatalf("audio transcriptions route rejected: %v", err)
+	}
+	if observed[2] != "Bearer "+fixtureBinding(2, "b").Token || asrReq.Header.Get("Authorization") != "Bearer old-asr-key" {
+		t.Fatal("audio transcriptions credential or caller-header isolation failed")
+	}
+	if _, err := wrapper.RoundTrip(httptest.NewRequest(http.MethodGet, Gateway+"/audio/transcriptions", nil)); err == nil {
+		t.Fatal("GET audio transcriptions route accepted")
+	}
+	for _, url := range []string{"http://untrusted/v1/embeddings", "http://untrusted/v1/audio/transcriptions", "http://v-router:8080/v1/embeddings", "http://v-router:8080/api/admin", "https://v-router:8080/v1/embeddings"} {
 		if _, err := wrapper.RoundTrip(httptest.NewRequest(http.MethodPost, url, nil)); err == nil {
 			t.Fatal("credential escaped fixed inference origin")
 		}

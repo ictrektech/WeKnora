@@ -588,6 +588,8 @@ export default {
     htmlRendered: 'Rendered preview',
     htmlSource: 'View source',
     audioLoading: 'Loading audio…',
+    playCitation: 'Play excerpt',
+    noAudioTime: 'Exact time unavailable. Play the full recording instead.',
     audioNotSupported: 'Your browser does not support audio playback',
     videoNotSupported: 'Your browser does not support video playback'
   },

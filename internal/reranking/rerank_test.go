@@ -332,3 +332,44 @@ func TestRerank_maxCandidatesKeepsBestRetrievalScores(t *testing.T) {
 		t.Fatalf("indices = %v, want [1 3]", res.Indices)
 	}
 }
+
+func TestMeetingOverviewOnlyRecoversTimedEvidence(t *testing.T) {
+	input := rows("intro", "closing", "unrelated text")
+	for _, r := range input[:2] {
+		r.SourceLocators = types.SourceLocators{{Type: types.SourceLocatorTime, EndMs: 1000}}
+	}
+	opts := Options{TopK: 4, Threshold: .3, FallbackMinScore: .2}
+	for _, enabled := range []bool{false, true} {
+		opts.MeetingOverview = enabled
+		got := Rerank(context.Background(), &stubReranker{scores: []float64{.01, .02, .03}}, "总结会议", input, opts)
+		if !enabled && len(got.Results) != 0 {
+			t.Fatal("ordinary query bypassed threshold")
+		}
+		if enabled && (len(got.Results) != 2 || got.Results[0].ID != "c2" || got.Results[1].ID != "c1") {
+			t.Fatalf("unexpected evidence: %+v", got)
+		}
+	}
+}
+
+func TestTimedEvidenceBoundedFallbackWithoutOverviewKeywords(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	input := rows("供应链延迟风险", "准备备用供应商", "无关寒暄", "普通文本")
+	for _, r := range input[:3] {
+		r.SourceLocators = types.SourceLocators{{Type: types.SourceLocatorTime, StartMs: 1000, EndMs: 5000}}
+	}
+	opts := Options{TopK: 4, Threshold: 0.3, FallbackMinScore: 0.15}
+
+	// Short timed chunks scoring 0.13 / 0.08 below 0.15 are recovered; noise (0.01) and non-timed (0.14) are excluded.
+	got := Rerank(ctx, &stubReranker{scores: []float64{0.13, 0.08, 0.01, 0.14}}, "项目有哪些风险及应对措施？", input, opts)
+	if ids(got.Results) != "c1,c2" || got.Diagnostics.Outcome != types.RerankOutcomeThresholdDegraded {
+		t.Fatalf("unexpected bounded timed fallback: ids=%s diag=%+v", ids(got.Results), got.Diagnostics)
+	}
+
+	// Plain text documents without timed locators remain strictly unaffected.
+	plain := rows("doc1", "doc2")
+	gotPlain := Rerank(ctx, &stubReranker{scores: []float64{0.13, 0.09}}, "项目有哪些风险及应对措施？", plain, opts)
+	if len(gotPlain.Results) != 0 || gotPlain.Diagnostics.Outcome != types.RerankOutcomeAllBelowThreshold {
+		t.Fatalf("plain text should not use timed fallback: ids=%s diag=%+v", ids(gotPlain.Results), gotPlain.Diagnostics)
+	}
+}

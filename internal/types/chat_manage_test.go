@@ -54,3 +54,25 @@ func TestChatManageNeedsRetrieval(t *testing.T) {
 		})
 	}
 }
+
+func TestMeetingRetrieval(t *testing.T) {
+	for _, tt := range []struct {
+		intent QueryIntent
+		query  string
+		want   bool
+	}{
+		{IntentFollowUp, "第二阶段预算是多少？", true},
+		{IntentSummarize, "总结整场会议的主要内容", true},
+		{IntentSummarize, "总结我们的聊天", false},
+		{IntentSummarize, "List meeting action items", true},
+	} {
+		c := ChatManage{PipelineRequest: PipelineRequest{Query: tt.query}, PipelineState: PipelineState{Intent: tt.intent}}
+		if c.NeedsRetrieval() {
+			t.Errorf("unscoped: %s", tt.query)
+		}
+		c.KnowledgeBaseIDs = []string{"kb"}
+		if c.NeedsRetrieval() != tt.want {
+			t.Errorf("scoped: %s", tt.query)
+		}
+	}
+}

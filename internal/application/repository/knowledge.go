@@ -466,6 +466,17 @@ func (r *knowledgeRepository) CheckKnowledgeExists(
 	kbID string,
 	params *types.KnowledgeCheckParams,
 ) (bool, *types.Knowledge, error) {
+	if params.Type == "voice" {
+		var k types.Knowledge
+		err := r.db.WithContext(ctx).Where("tenant_id = ? AND knowledge_base_id = ? AND channel = ? AND source = ?", tenantID, kbID, "v-voice", params.ExternalID).First(&k).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, nil, nil
+		}
+		if err != nil {
+			return false, nil, err
+		}
+		return true, &k, nil
+	}
 	// Failed rows never block a retry, and neither do rows whose deletion is
 	// in flight: a deleting row is on its way out, so an upload landing while
 	// the async delete task is still queued/running ends with exactly one

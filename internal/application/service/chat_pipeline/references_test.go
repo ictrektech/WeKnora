@@ -162,8 +162,8 @@ func TestPrepareMessagesWithModelContextReportsTruncatedRetrieval(t *testing.T) 
 	}
 
 	messages, _ := prepareMessagesWithModelContext(context.Background(), manage)
-	require.Contains(t, messages[1].Content, `<subset shown="1" candidates="146">`)
-	require.Contains(t, messages[1].Content, "state that the provided context contains only the top 1 of 146")
+	require.Contains(t, messages[1].Content, `<subset>`)
+	require.Contains(t, messages[1].Content, "available excerpts may not cover every item")
 	require.Contains(t, messages[1].Content, "otherwise answer normally without adding a disclaimer")
 
 	manage.Truncation = nil
@@ -202,7 +202,7 @@ func TestTruncatedRetrievalReachesModelMessages(t *testing.T) {
 	require.NotContains(t, manage.RenderedContexts, "<subset")
 
 	messages, _ := prepareMessagesWithModelContext(context.Background(), manage)
-	require.Contains(t, messages[1].Content, `<subset shown="2" candidates="3">`)
+	require.Contains(t, messages[1].Content, `<subset>`)
 	require.Contains(t, messages[1].Content, "second")
 	require.NotContains(t, messages[1].Content, "third")
 }
@@ -254,7 +254,7 @@ func TestRerankTruncationReachesModelMessages(t *testing.T) {
 	}, *manage.Truncation)
 
 	messages, _ := prepareMessagesWithModelContext(context.Background(), manage)
-	require.Contains(t, messages[1].Content, `<subset shown="2" candidates="4">`)
+	require.Contains(t, messages[1].Content, `<subset>`)
 }
 
 // End to end on the merge fallback path: rerank produced nothing, merge cut
@@ -292,5 +292,5 @@ func TestMergeFallbackTruncationReachesModelMessages(t *testing.T) {
 	}, *manage.Truncation)
 
 	messages, _ := prepareMessagesWithModelContext(context.Background(), manage)
-	require.Contains(t, messages[1].Content, `<subset shown="2" candidates="3">`)
+	require.Contains(t, messages[1].Content, `<subset>`)
 }
