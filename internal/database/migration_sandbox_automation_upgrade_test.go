@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/Tencent/WeKnora/migrations"
 	"github.com/golang-migrate/migrate/v4"
 	"github.com/stretchr/testify/require"
 )
@@ -30,7 +31,7 @@ func TestSandboxAutomationMigrationUpgrade(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				var db *sql.DB
 				var m *migrate.Migrate
-				ceiling, latest := uint(55), uint(expectedSQLiteMigrationVersion)
+				ceiling, latest := uint(55), uint(latestEmbeddedMigrationVersion(t, migrations.SQLiteFS, "sqlite"))
 				if dialect == "sqlite" {
 					path := filepath.Join(t.TempDir(), "upgrade.db")
 					var err error

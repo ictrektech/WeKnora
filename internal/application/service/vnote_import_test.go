@@ -78,7 +78,7 @@ func vnoteFixture(t *testing.T) (*VNoteImportService, *gorm.DB, *vnoteTestKnowle
 	require.NoError(t, err)
 	conn.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = conn.Close() })
-	require.NoError(t, db.AutoMigrate(&types.KnowledgeBase{}, &types.Knowledge{}, &types.VNoteImportState{}, &types.VNoteImportGeneration{}, &types.VNoteImportGate{}, &repository.VNoteControl{}, &types.VNoteSyncRoot{}, &types.VNoteSyncNote{}))
+	require.NoError(t, db.AutoMigrate(&types.KnowledgeBase{}, &types.Knowledge{}, &types.KnowledgeProcessingSpan{}, &types.TaskPendingOp{}, &types.VNoteImportState{}, &types.VNoteImportGeneration{}, &types.VNoteImportGate{}, &repository.VNoteControl{}, &types.VNoteSyncRoot{}, &types.VNoteSyncNote{}))
 	kbs := &vnoteTestKBs{repo: repository.NewKnowledgeBaseRepository(db)}
 	knowledge := &vnoteTestKnowledge{repo: repository.NewKnowledgeRepository(db)}
 	models := &vnoteTestModels{models: []*types.Model{{ID: "default-embedding", Type: types.ModelTypeEmbedding, Status: types.ModelStatusActive, IsDefault: true}}}
@@ -123,7 +123,8 @@ func TestVNoteImportIdempotencyAndGlobalProcessingGate(t *testing.T) {
 		require.NotNil(t, off)
 		require.False(t, *off)
 	}
-	require.False(t, config.QuestionGenerationConfig.Enabled)
+	require.NotNil(t, config.QuestionGenerationConfig.Enabled)
+	require.False(t, *config.QuestionGenerationConfig.Enabled)
 	require.Equal(t, "# Title\n\n正文 `a < b`\n", knowledge.last.Content)
 	require.Equal(t, "personal", knowledge.last.SourceMetadata["vnote_workspace_id"])
 	require.Equal(t, "1", knowledge.last.SourceMetadata["vnote_config_version"])

@@ -37,6 +37,9 @@ const MCPUpdateDropSecrets = "drop_secrets"
 // ErrMCPOAuthEndpointMove prevents reusing a service identity with another OAuth endpoint.
 var ErrMCPOAuthEndpointMove = errors.New("create a new MCP service to change an OAuth endpoint")
 
+// ErrMCPServiceChanged indicates a concurrent edit during a read/merge/write.
+var ErrMCPServiceChanged = errors.New("MCP service changed, reload it before saving")
+
 // MCPService represents an MCP (Model Context Protocol) service configuration
 type MCPService struct {
 	// UsageInstructions is maintained locally and is not overwritten by directory refresh.
@@ -136,6 +139,9 @@ type MCPAuthConfig struct {
 	// Secret: encrypted at rest like APIKey and Token, never returned, and
 	// changed only through the credentials subresource after creation.
 	ClientSecret string `json:"client_secret,omitempty"`
+	// DynamicHeaders adds per-session values as request headers on
+	// tools/call. Non-secret: it holds header and secret names only.
+	DynamicHeaders []MCPDynamicHeader `json:"dynamic_headers,omitempty"`
 }
 
 // IsOAuth reports whether this service uses the OAuth strategy.

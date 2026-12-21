@@ -1078,6 +1078,7 @@ export type SandboxConflictCode =
   | 'sandboxes_still_live'
   | 'sandbox_inventory_unverifiable'
   | 'skill_snapshot_blocks_template'
+  | 'skill_snapshot_blocks_network'
 
 export interface SandboxConflict {
   code: SandboxConflictCode
@@ -1102,7 +1103,8 @@ export function parseSandboxConflict(err: unknown): SandboxConflict | null {
   if (
     detail.code !== 'sandboxes_still_live' &&
     detail.code !== 'sandbox_inventory_unverifiable' &&
-    detail.code !== 'skill_snapshot_blocks_template'
+    detail.code !== 'skill_snapshot_blocks_template' &&
+    detail.code !== 'skill_snapshot_blocks_network'
   ) {
     return null
   }

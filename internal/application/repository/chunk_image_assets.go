@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/Tencent/WeKnora/internal/database/dialect"
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
@@ -26,7 +27,7 @@ func (r *chunkRepository) ListImageAssets(
 	}
 	offset := max(q.Offset, 0)
 
-	d := imageAssetDialect{postgres: r.db.Name() == "postgres"}
+	d := imageAssetDialect{postgres: dialect.IsPostgres(r.db)}
 	where, args, filtered := d.where(tenantID, kbID, q)
 	var kb types.KnowledgeBase
 	if err := r.db.WithContext(ctx).Select("id", "v_note_root_id").Where("id = ? AND tenant_id = ?", kbID, tenantID).First(&kb).Error; err != nil {

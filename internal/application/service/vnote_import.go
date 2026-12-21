@@ -250,7 +250,7 @@ func (s *VNoteImportService) Import(ctx context.Context, snapshot types.VNoteSna
 	off := false
 	payload := &types.ManualKnowledgePayload{Title: snapshot.Title, Content: content, Status: types.ManualKnowledgeStatusPublish, SourceMetadata: metadata,
 		ProcessConfig: &types.KnowledgeProcessOverrides{SummaryEnabled: &off, EnableMultimodel: &off, GraphEnabled: &off, ImageAttrsEnabled: &off,
-			QuestionGenerationConfig: &types.QuestionGenerationConfig{Enabled: false}}}
+			QuestionGenerationConfig: &types.QuestionGenerationConfigOverride{Enabled: &off}}}
 	document, err := s.knowledge.UpdateManualKnowledge(writeContext, stageID, payload)
 	if err != nil {
 		return nil, err

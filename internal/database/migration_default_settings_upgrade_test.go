@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Tencent/WeKnora/migrations"
 	"github.com/golang-migrate/migrate/v4"
 	"github.com/stretchr/testify/require"
 )
@@ -16,7 +17,7 @@ import (
 func TestDefaultSettingsMigrationUpgrade(t *testing.T) {
 	root := sqliteRepoRoot(t)
 	for _, dialect := range []string{"sqlite", "postgres"} {
-		previous, latest, directory := uint(61), uint(expectedSQLiteMigrationVersion), "sqlite"
+		previous, latest, directory := uint(61), uint(latestEmbeddedMigrationVersion(t, migrations.SQLiteFS, "sqlite")), "sqlite"
 		if dialect == "postgres" {
 			previous, latest, directory = 156, uint(latestVersionedMigration(t, root)), "versioned"
 		}
