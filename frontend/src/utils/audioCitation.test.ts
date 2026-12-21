@@ -25,3 +25,17 @@ test('a new citation cancels a pending seek and pauses only once at the end', as
   assert.equal(media.currentTime, 21)
   cue.dispose()
 })
+
+test('explicit navigation cancels excerpt stop and does not start paused media', async () => {
+  let plays = 0
+  const media = Object.assign(new EventTarget(), {currentTime:0, readyState:1, duration:60,
+    play:async () => { plays++ }, pause:assert.fail}) as unknown as HTMLAudioElement
+  const cue = cueCitation(media, 2, 3, assert.fail)
+  cue.jump(0)
+  assert.equal(plays, 0)
+  await cue.play()
+  cue.jump(5)
+  media.dispatchEvent(new Event('timeupdate'))
+  assert.equal(media.currentTime, 5)
+  assert.equal(plays, 1)
+})

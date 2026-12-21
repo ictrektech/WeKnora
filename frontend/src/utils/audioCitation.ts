@@ -16,25 +16,36 @@ export function cueCitation(audio: HTMLAudioElement, start: number, end: number,
     audio.pause()
     audio.currentTime = end
   }
-  const seek = () => {
-    if (Number.isFinite(audio.duration) && start >= audio.duration) {
+  const seek = (position = start) => {
+    if (Number.isFinite(audio.duration) && position >= audio.duration) {
       unavailable()
-      return
+      return false
     }
-    audio.currentTime = start
+    audio.currentTime = position
+    return true
   }
-  if (audio.readyState >= 1) seek()
-  else audio.addEventListener('loadedmetadata', seek, { once: true })
+  const initialize = () => seek()
+  const onSeek = () => {
+    if (audio.currentTime < start || audio.currentTime >= end) armed = false
+  }
+  audio.addEventListener('seeking', onSeek)
+  if (audio.readyState >= 1) initialize()
+  else audio.addEventListener('loadedmetadata', initialize, { once: true })
   audio.addEventListener('timeupdate', stop)
   return {
+    jump(position: number) {
+      armed = false
+      seek(position)
+    },
     play() {
       armed = true
-      if (audio.readyState >= 1) seek()
+      if (audio.readyState >= 1 && !seek()) return Promise.resolve()
       return audio.play()
     },
     dispose() {
-      audio.removeEventListener('loadedmetadata', seek)
+      audio.removeEventListener('loadedmetadata', initialize)
       audio.removeEventListener('timeupdate', stop)
+      audio.removeEventListener('seeking', onSeek)
       audio.pause()
     },
   }

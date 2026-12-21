@@ -113,6 +113,7 @@ const locatedPage = ref(0)
 const locate = ref<SourceLocateRequest | null>(null)
 const locators = ref<SourceLocator[]>([])
 const chunkContent = ref('')
+const chunkIndex = ref<number>()
 const chunkType = ref('')
 const sourceHash = ref('')
 const edited = ref(false)
@@ -213,6 +214,7 @@ async function loadMeta(version: number) {
 }
 
 async function loadChunk(version: number) {
+  chunkIndex.value = undefined
   locators.value = parseSourceLocators(props.target.locators)
   chunkContent.value = props.target.content || ''
   edited.value = false
@@ -237,6 +239,7 @@ async function loadChunk(version: number) {
       return
     }
     loadedCurrent = true
+    chunkIndex.value = current.chunk_index
     locators.value = parseSourceLocators(current.source_locators)
     edited.value = (current.content_revision || 0) > 0 && !locators.value.length
     chunkContent.value = String(current.content || '')
@@ -317,7 +320,18 @@ function buildLocate(): SourceLocateRequest {
   const quotes = chunkContent.value ? selectQuoteForSentence(chunkContent.value, anchor) : []
   const scope = sourceQuoteText(chunkContent.value || props.target.content || '')
   const unavailable = edited.value || locators.value.some((loc) => loc.source_hash && sourceHash.value && loc.source_hash !== sourceHash.value)
-  return { locators: unavailable ? [] : selected, quotes: unavailable ? [] : quotes, token: ++locateToken, sentence: anchor, sourceMarkdown: unavailable ? undefined : chunkContent.value, imageDigest: unavailable ? undefined : imageDigest.value, imageContext: unavailable ? undefined : imageContext.value, scope: unavailable ? '' : scope, unavailable }
+  return {
+    chunkIndex: chunkIndex.value,
+    locators: unavailable ? [] : selected,
+    quotes: unavailable ? [] : quotes,
+    token: ++locateToken,
+    sentence: anchor,
+    sourceMarkdown: unavailable ? undefined : chunkContent.value,
+    imageDigest: unavailable ? undefined : imageDigest.value,
+    imageContext: unavailable ? undefined : imageContext.value,
+    scope: unavailable ? '' : scope,
+    unavailable,
+  }
 }
 
 async function load() {

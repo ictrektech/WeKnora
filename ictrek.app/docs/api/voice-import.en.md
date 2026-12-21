@@ -2,9 +2,11 @@
 
 Open Speech transcription in V-Voice on the same VOS. Record or upload audio, review the captions, then choose Import to HybRAG next to Export. Check the destination and audience before confirming. The named button reuses your last selection. Its arrow changes the destination. Select history entries for batch import. Attach the matching original file if a recording is missing. Readers of the destination can listen to the independent copy after the V-Voice record is deleted.
 
-When the status says Ready for questions, ask a question with this knowledge base selected. Open the cited source in HybRAG and choose Play excerpt. Playback stops at the end of the interval. Resume using the native player. Without reliable timestamps, play the full recording. Direct audio uploads to HybRAG require a configured speech recognition model that supplies segments for precise timing. V-Voice imports reuse edited captions without running recognition again.
+When the status says Ready for questions, ask a question with this knowledge base selected. Open an audio citation in an answer to cue the recording. Use the native play control to keep listening past the citation or Play excerpt to stop at its end. Cited marks the original passage while the highlight follows playback. Select a line, Previous sentence, Next sentence or Back to citation to move without changing the playing or paused state. Scroll for more context or seek on the timeline. Each line follows a timed transcript segment. During gaps no line may be highlighted. Without reliable timestamps, play the full recording. Direct audio uploads to HybRAG require a configured speech recognition model that supplies segments for precise timing. V-Voice imports reuse edited captions without running recognition again.
 
 New imports use punctuation and pauses to narrow playback when word timings match the reviewed text. Unmatched captions retain their original time ranges. Existing documents keep their index until you reimport and confirm the update.
+
+Continuous playback is a UI feature with unchanged APIs and permissions. It requires read access to the original and its knowledge base. See the chunks API chapter for `GET /api/v1/chunks/by-id/:id` and `GET /api/v1/chunks/:knowledge_id?page=1&page_size=25`. The player pages through text chunks on demand and reads `start_ms` and `end_ms` in milliseconds from `source_locators` of `type=time`. An omitted start means zero. Retry failed transcript requests or keep listening to the loaded recording.
 
 ## API and permissions
 

@@ -36,6 +36,8 @@ export type SourceLocateRequest = {
   quotes: string[]
   /** Changes on every request so re-clicking the same citation re-scrolls. */
   token: number
+  /** Hint for fetching the cited transcript page. */
+  chunkIndex?: number
   /** The answer sentence the citation supports, to narrow a coarse locator. */
   sentence?: string
   /** The cited chunk's text, bounding where a narrowed match may come from. */

@@ -827,6 +827,6 @@ VOS 安装包为 V-Note 提供私有文档转换服务。请在同一设备安�
 
 ### 音频引用 / Audio citations
 
-导入 V-Voice 转写后，等文档显示已可问答，再选择知识库提问。打开带波形标记的引用，选择「播放片段」回听。回听范围取决于转写提供的时间信息。无有效时间戳时可播放整段录音。HybRAG 直接上传录音需先配置语音识别模型。
+导入 V-Voice 转写后，等文档显示已可问答，再选择知识库提问。打开问答中的音频引用，播放器会定位到引用开头。点原生播放键可连续听下文，点「播放片段」只听引用区间。转写列表用「引用」标记原话，播放时高亮当前语句。点语句、「上一句」「下一句」或「回到引用」可跳转并保持播放或暂停状态。滚动列表可加载更多上下文，拖动进度条可重新定位。语句以转写时间段为准，静音间隙可能没有高亮。无有效时间戳时可播放整段录音。HybRAG 直接上传录音需先配置语音识别模型。
 
-After importing from V-Voice, wait until indexing finishes and select the knowledge base. Open a waveform citation and select Play clip. Timing depends on the transcript. When no reliable timestamps are available, play the full recording. Direct uploads to HybRAG require a configured speech recognition model.
+After importing from V-Voice, wait until indexing finishes and select the knowledge base. Open an audio citation in an answer to cue the recording. Use the native play control to keep listening past the citation or Play excerpt to stop at its end. Cited marks the original passage while the highlight follows playback. Select a line, Previous sentence, Next sentence or Back to citation to move without changing the playing or paused state. Scroll for more context or seek on the timeline. Each line follows a timed transcript segment. During gaps no line may be highlighted. When no reliable timestamps are available, play the full recording. Direct uploads to HybRAG require a configured speech recognition model.

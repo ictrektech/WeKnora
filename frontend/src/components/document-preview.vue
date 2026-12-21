@@ -1,9 +1,10 @@
 // @ts-nocheck
 <script setup lang="ts">
-import { citationInterval, cueCitation } from '@/utils/audioCitation';
+import AudioTranscriptPlayer from './AudioTranscriptPlayer.vue';
+import { citationInterval } from '@/utils/audioCitation';
 import { indexEmbeddedSourceImages } from '@/utils/sourceImage';
 import { ref, shallowRef, watch, onMounted, onUnmounted, onErrorCaptured, nextTick, defineAsyncComponent } from 'vue';
-import { getKnowledgeDetails, listKnowledgeFiles, previewKnowledgeFile } from '@/api/knowledge-base/index';
+import { getKnowledgeDetails, getKnowledgeDetailsCon, KNOWLEDGE_CHUNK_PAGE_SIZE, listKnowledgeFiles, previewKnowledgeFile } from '@/api/knowledge-base/index';
 import { previewTemporaryAttachment } from '@/api/chat/temporary-attachments';
 import { downloadArtifact } from '@/api/chat';
 import hljs from 'highlight.js';
@@ -135,6 +136,7 @@ function revokeMarkdownImageUrls() {
 
 const isFullscreen = ref(false);
 const previewRoot = ref<HTMLElement | null>(null);
+const audioPlayer = ref<InstanceType<typeof AudioTranscriptPlayer>>();
 const previewContent = ref<HTMLElement | null>(null);
 
 function focusPreviewContent() {
@@ -142,7 +144,7 @@ function focusPreviewContent() {
   if (!props.active || !root?.isConnected) return;
   // Focus the actual scrolling element so the browser handles arrows, Space,
   // PageUp/Down and Home/End, including native iframe and media controls.
-  const target = previewContent.value || docxContainer.value || root;
+  const target = previewContent.value || audioPlayer.value || docxContainer.value || root;
   target.focus({ preventScroll: true });
 }
 
@@ -160,7 +162,7 @@ watch(
 );
 
 watch(
-  () => [previewContent.value, docxContainer.value],
+  () => [previewContent.value, docxContainer.value, audioPlayer.value],
   () => {
     // While downloading, focus rests on the preview root. Transfer it only
     // if it is still there when the content arrives (never steal input focus).
@@ -754,20 +756,12 @@ function cleanup() {
 
 type ImageMark = { left: number; top: number; width: number; height: number };
 const imageMarks = ref<ImageMark[]>([]);
-const audioQuote = ref('');
-const audioRange = ref('');
-const playCitation = shallowRef<() => void>();
-const citationError = ref(false);
 let clearLocate: Array<() => void> = [];
 
 function clearLocateMarks() {
   for (const clear of clearLocate) clear();
   clearLocate = [];
   imageMarks.value = [];
-  playCitation.value = undefined;
-  citationError.value = false;
-  audioQuote.value = '';
-  audioRange.value = '';
 }
 
 let locateScheduled = false;
@@ -1051,24 +1045,8 @@ function locateImage(request: SourceLocateRequest): SourceLocateResult {
   return { found: true, precise: false, granularity: 'block' };
 }
 
-function formatClock(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  const m = Math.floor(total / 60);
-  const s = total % 60;
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
-
-function locateAudio(request: SourceLocateRequest): SourceLocateResult {
-  const audio = previewContent.value as HTMLAudioElement | null;
-  const interval = citationInterval(request.locators);
-  if (!audio || !interval) return NOT_FOUND;
-  const { start, end, quote } = interval;
-  audioRange.value = `${formatClock(start * 1000)} – ${formatClock(end * 1000)}`;
-  audioQuote.value = quote || '';
-  const cue = cueCitation(audio, start, end, () => { audioRange.value = ''; });
-  playCitation.value = () => cue.play().catch(() => { citationError.value = true; });
-  clearLocate.push(cue.dispose);
-  return { found: true, precise: true };
+function readTranscriptPage(page: number) {
+  return getKnowledgeDetailsCon(props.knowledgeId!, page);
 }
 
 function applyLocate() {
@@ -1088,7 +1066,9 @@ function applyLocate() {
       case 'html': result = locateText(request); break;
       case 'markdown': result = locateMarkdown(request); break;
       case 'image': result = locateImage(request); break;
-      case 'audio': result = locateAudio(request); break;
+      case 'audio':
+        if (citationInterval(request.locators)) result = { found: true, precise: true };
+        break;
     }
   } catch (err) {
     console.warn('Locating the citation failed:', err);
@@ -1248,22 +1228,13 @@ onUnmounted(() => {
 
     <!-- Audio -->
     <div v-else-if="previewType === 'audio' && blobUrl" class="preview-audio">
-      <div class="audio-wrapper">
-        <t-icon name="sound" size="48px" />
-        <p class="audio-filename">{{ fileName }}</p>
-        <audio ref="previewContent" controls :src="blobUrl" class="audio-element">
-          {{ $t('preview.audioNotSupported') }}
-        </audio>
-        <div v-if="audioRange" class="audio-locate">
-          <t-button variant="outline" class="audio-locate__time" @click="playCitation?.()">
-            <template #icon><t-icon name="play-circle" /></template>
-            {{ $t('preview.playCitation') }} {{ audioRange }}
-          </t-button>
-          <p v-if="citationError" role="alert">{{ $t('preview.audioNotSupported') }}</p>
-          <p v-if="audioQuote" class="audio-locate__quote">{{ audioQuote }}</p>
-        </div>
-        <p v-else-if="locate">{{ $t('preview.noAudioTime') }}</p>
-      </div>
+      <AudioTranscriptPlayer
+        ref="audioPlayer"
+        :src="blobUrl" :file-name="fileName" :active="active"
+        :knowledge-id="knowledgeId" :locate="locate"
+        :read-page="readTranscriptPage" :page-size="KNOWLEDGE_CHUNK_PAGE_SIZE"
+        @unavailable="emit('located', NOT_FOUND)"
+      />
     </div>
 
     <!-- Video -->
@@ -1651,34 +1622,9 @@ onUnmounted(() => {
 .preview-audio {
   display: flex;
   justify-content: center;
-  padding: 40px 20px;
-  .audio-wrapper {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 16px;
-    color: @text-secondary;
-    .audio-filename { font-size: var(--app-text-base); color: @text-primary; margin: 0; }
-    .audio-element { width: 100%; max-width: 480px; }
-  }
-  .audio-locate {
-    width: 100%;
-    max-width: 480px;
-    padding: 10px 12px;
-    border-radius: @border-radius;
-    background: var(--app-source-highlight-soft-bg);
-    color: @text-primary;
-    &__time {
-      font-size: var(--app-text-sm);
-      font-variant-numeric: tabular-nums;
-      color: @text-secondary;
-    }
-    &__quote {
-      margin: 4px 0 0;
-      font-size: var(--app-text-md);
-      line-height: 1.6;
-    }
-  }
+  padding: 16px;
+  overflow: auto;
+  box-sizing: border-box;
 }
 
 // ── Video ──

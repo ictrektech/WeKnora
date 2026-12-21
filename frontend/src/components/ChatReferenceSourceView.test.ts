@@ -143,3 +143,16 @@ test('citation header shows the source knowledge base name', async t => {
   await flush()
   assert.ok(!nodeText(f2.root).includes('测试知识库'), 'no KB id, no provenance line')
 })
+
+test('audio citations pass the current time locator and chunk index to the original recording', async t => {
+  const time = { type: 'time', start_ms: 62000, end_ms: 64000, quote: 'Meeting' }
+  const f = await fixture({
+    target: { ...target, knowledgeSource: 'upload', locators: [{ ...time, start_ms: 0 }] },
+    details: { type: 'file', source: 'upload', file_type: 'wav', file_name: 'Meeting.wav' },
+    chunk: { chunk_index: 31, content: 'Meeting', source_locators: [time] },
+  })
+  t.after(f.dispose)
+  assert.equal(f.preview().fileType, 'wav')
+  assert.equal(f.preview().locate.chunkIndex, 31)
+  assert.equal(f.preview().locate.locators[0].start_ms, 62000)
+})
