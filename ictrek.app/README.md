@@ -830,3 +830,9 @@ VOS 安装包为 V-Note 提供私有文档转换服务。请在同一设备安�
 导入 V-Voice 转写后，等文档显示已可问答，再选择知识库提问。打开问答中的音频引用，播放器会定位到引用开头。点原生播放键可连续听下文，点「播放片段」只听引用区间。转写列表用「引用」标记原话，播放时高亮当前语句。点语句、「上一句」「下一句」或「回到引用」可跳转并保持播放或暂停状态。滚动列表可加载更多上下文，拖动进度条可重新定位。语句以转写时间段为准，静音间隙可能没有高亮。无有效时间戳时可播放整段录音。HybRAG 直接上传录音需先配置语音识别模型。
 
 After importing from V-Voice, wait until indexing finishes and select the knowledge base. Open an audio citation in an answer to cue the recording. Use the native play control to keep listening past the citation or Play excerpt to stop at its end. Cited marks the original passage while the highlight follows playback. Select a line, Previous sentence, Next sentence or Back to citation to move without changing the playing or paused state. Scroll for more context or seek on the timeline. Each line follows a timed transcript segment. During gaps no line may be highlighted. When no reliable timestamps are available, play the full recording. Direct uploads to HybRAG require a configured speech recognition model.
+
+## 通过 Console 发布到应用商店
+
+GitHub Release 完成后，独立的 `appstore` 任务在受限环境 `vos-appstore` 中调用 V-Scheduler 的共享发布工具。在环境中配置直连地址 `VOS_APPSTORE_URL`（只含协议、主机和端口）、`VOS_CONSOLE_USERNAME` 和 `VOS_CONSOLE_PASSWORD`。只允许可信发布分支和本应用的触发标签使用该环境。
+
+任务核对 GitHub 安装包摘要和清单中的 `com.ictrek.hybrag`，通过 OIDC 发布到 `apps-prod` 的 `stable` 渠道，回查版本并比对下载内容。若仅商店步骤失败，先检查该版本是否已入库。确认未入库后只重跑失败任务，不覆盖已有版本。
