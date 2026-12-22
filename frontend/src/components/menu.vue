@@ -81,14 +81,6 @@
                             </span>
                             <span class="legal-panel-item-label">{{ t('legalWorkspace.contractReview') }}</span>
                         </button>
-                        <button type="button" class="legal-panel-item" data-testid="legal-nav-smart-archive"
-                            :class="{ 'legal-panel-item--active': isSmartArchiveRoute }"
-                            @click="openLegalSmartArchive">
-                            <span class="legal-panel-item-icon">
-                                <TIcon name="folder-open" size="18px" aria-hidden="true" />
-                            </span>
-                            <span class="legal-panel-item-label">{{ t('legalWorkspace.smartArchive') }}</span>
-                        </button>
                         <button type="button" class="legal-panel-item" data-testid="legal-nav-assistant"
                             :class="{ 'legal-panel-item--active': isLegalAssistantRoute }"
                             @click="openLegalAssistant">
@@ -130,15 +122,6 @@
                                 @click="openLegalContractReview" :aria-label="t('legalWorkspace.contractReview')">
                                 <div class="menu_item-box">
                                     <TIcon name="file-search" size="18px" aria-hidden="true" />
-                                </div>
-                            </button>
-                        </t-tooltip>
-                        <t-tooltip :content="t('legalWorkspace.smartArchive')" placement="right">
-                            <button type="button" data-testid="legal-nav-smart-archive" class="menu_item legal-panel-collapsed-action"
-                                :class="{ 'legal-panel-item--active': isSmartArchiveRoute }"
-                                @click="openLegalSmartArchive" :aria-label="t('legalWorkspace.smartArchive')">
-                                <div class="menu_item-box">
-                                    <TIcon name="folder-open" size="18px" aria-hidden="true" />
                                 </div>
                             </button>
                         </t-tooltip>
@@ -227,7 +210,7 @@
                         :class="['menu_item', item.childrenPath && item.childrenPath == currentpath ? 'menu_item_c_active' : isMenuItemActive(item.path) ? 'menu_item_active' : '']">
                         <div class="menu_item-box">
                             <div class="menu_icon" :class="`menu_icon--${item.icon}`">
-                                <TIcon v-if="item.icon === 'institution' || item.icon === 'file-search'" :name="item.icon" size="18px" aria-hidden="true" />
+                                <TIcon v-if="item.icon === 'folder-open' || item.icon === 'institution' || item.icon === 'file-search'" :name="item.icon" size="18px" aria-hidden="true" />
                                 <img class="icon"
                                     v-else
                                     :src="getImgSrc(item.icon == 'zhishiku' ? knowledgeIcon : item.icon == 'agent' ? agentIcon : item.icon == 'artifact' ? artifactIcon : item.icon == 'automation' ? automationIcon : item.icon == 'toolbox' ? toolboxIcon : item.icon == 'organization' ? organizationIcon : item.icon == 'logout' ? logoutIcon : item.icon == 'setting' ? settingIcon : prefixIcon)"
@@ -235,6 +218,7 @@
                             </div>
                             <template v-if="!uiStore.sidebarCollapsed">
                                 <span class="menu_title" :title="item.title">{{ item.title }}</span>
+                                <span v-if="item.path === 'smart-archive' && archiveAccess.pending" class="menu-pending-badge">{{ archiveAccess.pending }}</span>
                                 <span v-if="item.path === 'organizations' && orgStore.totalPendingJoinRequestCount > 0"
                                     class="menu-pending-badge"
                                     :title="t('organization.settings.pendingJoinRequestsBadge')">{{
@@ -417,6 +401,7 @@ import { useDeploymentCapabilitiesStore } from '@/stores/deploymentCapabilities'
 import { isPatentMode, isPatentRoute, routeWorkspaceMode, workspaceHome, workspaceChatPath } from '@/utils/workspaceMode';
 import { usePatentWorkspaceStore } from '@/stores/patentWorkspace';
 import { listPatentExamples } from '@/api/patent-examples';
+import { useArchiveAccess } from '@/stores/archiveAccess'
 import { useLegalWorkspaceStore } from '@/stores/legalWorkspace';
 import { TOOLBOX_ITEMS, canAccessToolboxSection } from '@/config/toolbox';
 import BrowserIcon from '@/components/icons/BrowserIcon.vue';
@@ -475,6 +460,10 @@ const { entries: sessionActivityEntries, unread: sessionUnread } = storeToRefs(s
 let sessionActivityTimer: ReturnType<typeof setInterval> | undefined;
 const authStore = useAuthStore();
 const deploymentCapabilities = useDeploymentCapabilitiesStore();
+const archiveAccess = useArchiveAccess();
+let archiveNotificationTimer: number | undefined
+onMounted(() => { archiveNotificationTimer = window.setInterval(() => void archiveAccess.notify(), 60000) })
+onUnmounted(() => window.clearInterval(archiveNotificationTimer))
 const legalWorkspace = useLegalWorkspaceStore();
 const patentWorkspace = usePatentWorkspaceStore();
 const toolboxPreview = computed(() => TOOLBOX_ITEMS.filter((item) => canAccessToolboxSection(item.key, {
@@ -646,7 +635,7 @@ const isInAgentList = computed<boolean>(() => route.name === 'agentList');
 // 是否在组织列表页面
 const isInOrganizationList = computed<boolean>(() => route.name === 'organizationList');
 
-// 法律工作台使用页面级 drill-down；合同审查和智能档案路由都显示同一个子面板。
+// 法律工作台使用页面级 drill-down；合同审查和法务助手使用同一个子面板。
 const isLegalWorkspacePanel = computed<boolean>(() =>
     isLegalWorkspaceRouteName(route.name),
 );
@@ -681,6 +670,7 @@ const isMenuItemActive = (itemPath: string): boolean => {
             return currentRoute === 'organizationList';
         case 'creatChat':
             return currentRoute === 'kbCreatChat' || currentRoute === 'globalCreatChat';
+        case 'smart-archive': return isSmartArchiveRoute.value;
         case 'legal':
             return isLegalWorkspaceRouteName(currentRoute);
         case 'patent':
@@ -713,11 +703,11 @@ const getIconActiveState = (itemPath: string) => {
 const TOP_MENU_PATHS = new Set(['creatChat', 'knowledge-bases', 'artifacts', 'agents', 'automations', 'toolbox', 'organizations']);
 
 const topMenuItems = computed<MenuItem[]>(() => {
-    return (visibleMenuArr.value as unknown as MenuItem[]).filter((item: MenuItem) => TOP_MENU_PATHS.has(item.path) || item.path === 'legal' || item.path === 'patent');
+    return (visibleMenuArr.value as unknown as MenuItem[]).filter((item: MenuItem) => TOP_MENU_PATHS.has(item.path) || item.path === 'smart-archive' || item.path === 'legal' || item.path === 'patent');
 });
 
 const bottomMenuItems = computed<MenuItem[]>(() => {
-    return (visibleMenuArr.value as unknown as MenuItem[]).filter((item: MenuItem) => !TOP_MENU_PATHS.has(item.path) && item.path !== 'legal' && item.path !== 'patent');
+    return (visibleMenuArr.value as unknown as MenuItem[]).filter((item: MenuItem) => !TOP_MENU_PATHS.has(item.path) && item.path !== 'smart-archive' && item.path !== 'legal' && item.path !== 'patent');
 });
 
 // 当前知识库信息
@@ -1355,6 +1345,7 @@ onMounted(async () => {
     // Load the tenant-scoped visibility flag independently of the session
     // list. The optimistic store default keeps existing deployments visible
     // until the server responds, and a disabled flag removes the entry.
+    void archiveAccess.load();
     void legalWorkspace.load().catch(() => undefined);
     void patentWorkspace.load().catch(() => undefined);
 
@@ -1512,9 +1503,6 @@ const openLegalContractReview = () => {
     router.push('/platform/contract-review')
 }
 
-const openLegalSmartArchive = () => {
-    router.push('/platform/smart-archive')
-}
 
 const openLegalAssistant = () => {
     router.push('/platform/legal-assistant')

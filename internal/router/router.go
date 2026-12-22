@@ -242,6 +242,9 @@ func NewRouter(params RouterParams) *gin.Engine {
 	r.POST(schedulergateway.Endpoint, gatewayBinding)
 	r.Use(middleware.Auth(params.TenantService, params.UserService, params.TenantMemberService, params.TenantAPIKeyService, params.Config))
 	r.Use(middleware.VNotePrivateReads(params.UserService))
+	if params.SmartArchiveHandler != nil {
+		r.Use(params.SmartArchiveHandler.MirrorAccess)
+	}
 
 	// 文件服务：统一代理本地/MinIO/COS/TOS存储后端（需要认证）
 	serveFilesWithResources(r, params.FileService, params.StorageBackendResolver, params.ResourceCatalog)

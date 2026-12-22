@@ -127,14 +127,18 @@ func (s *smartArchiveService) ensureManagedKnowledgeBase(ctx context.Context, te
 	if _, ok := types.TenantInfoFromContext(ctx); !ok {
 		return nil
 	}
-	embeddingModelID, err := s.defaultEmbeddingModelID(ctx)
+	embeddingModelID := settings.EmbeddingModelID
+	var err error
+	if embeddingModelID == "" {
+		embeddingModelID, err = s.defaultEmbeddingModelID(ctx)
+	}
 	if err != nil {
 		return err
 	}
 	kb, err := s.kbs.CreateKnowledgeBase(ctx, &types.KnowledgeBase{
-		Name:             "合同智能档案",
+		Name:             "智能档案",
 		Type:             types.KnowledgeBaseTypeDocument,
-		Description:      types.ManagedSmartArchiveKnowledgeBaseMarker + " ChatSwitch 智能档案托管知识库；请通过智能档案模块管理导入与字段。",
+		Description:      types.ManagedSmartArchiveKnowledgeBaseMarker + " 智能档案托管知识库；请通过智能档案模块管理导入与字段。",
 		EmbeddingModelID: embeddingModelID,
 	})
 	if err != nil {
@@ -179,10 +183,12 @@ func (s *smartArchiveService) UpdateSettings(ctx context.Context, tenantID uint6
 		if strings.TrimSpace(input.Timezone) != "" {
 			row.Timezone = strings.TrimSpace(input.Timezone)
 		}
-		if input.ExtractionModelID != "" {
-			row.ExtractionModelID = strings.TrimSpace(input.ExtractionModelID)
-		}
-		if input.ExtractionVersion != "" {
+		row.TextModelID = input.TextModelID
+		row.AssistantModelID = input.AssistantModelID
+		row.EmbeddingModelID = input.EmbeddingModelID
+		row.RerankModelID = input.RerankModelID
+		row.ExtractionModelID = strings.TrimSpace(input.ExtractionModelID)
+		if input.ExtractionVersion != "" && len(input.ExtractionVersion) < 32 {
 			row.ExtractionVersion = strings.TrimSpace(input.ExtractionVersion)
 		}
 		if input.TrashRetentionDays > 0 && input.TrashRetentionDays <= 3650 {
@@ -250,6 +256,16 @@ func (s *smartArchiveService) Import(ctx context.Context, tenantID uint64, userI
 	if settings, settingsErr := s.repo.GetSettings(ctx, tenantID); settingsErr == nil && settings != nil && strings.TrimSpace(settings.ExtractionVersion) != "" {
 		version = strings.TrimSpace(settings.ExtractionVersion)
 	}
+	folder, template := "", ""
+	if access := types.CurrentArchiveScope(ctx); access != nil {
+		folder, template = access.Folder, access.Template
+		// The queue uses a 32-character version namespace. Keep legacy keys
+		// unchanged in the default folder, separate identical files elsewhere.
+		if folder != "" {
+			sum := sha256.Sum256([]byte("folder:" + folder))
+			version = hex.EncodeToString(sum[:16])
+		}
+	}
 	batch := &types.ArchiveImportBatch{TenantID: tenantID, UserID: userID, Total: len(stored), Status: types.ArchiveImportBatchProcessing}
 	if err := s.repo.CreateBatch(ctx, batch); err != nil {
 		return nil, err
@@ -284,18 +300,39 @@ func (s *smartArchiveService) Import(ctx context.Context, tenantID uint64, userI
 			continue
 		}
 
-		ref, err := s.files.SaveBytes(ctx, upload.data, tenantID, "smart_archive_"+uuid.NewString()[:12]+strings.ToLower(filepath.Ext(upload.name)), false)
+		ref := ""
+		if lookup, ok := s.repo.(interface {
+			ArchiveSource(context.Context, uint64, string) (string, error)
+		}); ok && s.resources != nil {
+			if path, e := lookup.ArchiveSource(ctx, tenantID, hash); e == nil && path != "" {
+				// Verify exact equality before reusing a source in another access scope.
+				if file, e := s.files.GetFile(ctx, path); e == nil {
+					saved, readErr := io.ReadAll(io.LimitReader(file, int64(len(upload.data))+1))
+					_ = file.Close()
+					if readErr == nil && bytes.Equal(saved, upload.data) {
+						ref = path
+					}
+				}
+			}
+		}
+		shared := ref != ""
+		var err error
+		if !shared {
+			ref, err = s.files.SaveBytes(ctx, upload.data, tenantID, "smart_archive_"+uuid.NewString()[:12]+strings.ToLower(filepath.Ext(upload.name)), false)
+		}
 		if err != nil {
 			return batch, err
 		}
 		doc := &types.ArchiveDocument{
-			TenantID: tenantID, ImportBatchID: batch.ID, Title: upload.name,
+			FolderID: folder, TemplateID: template, TenantID: tenantID, ImportBatchID: batch.ID, Title: upload.name,
 			FileName: upload.name, FileType: strings.ToLower(filepath.Ext(upload.name)),
 			FileSize: upload.size, FileHash: hash, FilePath: ref, CreatedBy: userID,
 			ExtractionStatus: types.ArchiveExtractionParsing, ExtractionProgress: 5, ExtractionVersion: version,
 		}
 		if err := s.repo.CreateDocument(ctx, doc); err != nil {
-			_ = s.files.DeleteFile(ctx, ref)
+			if !shared {
+				_ = s.files.DeleteFile(ctx, ref)
+			}
 			return batch, err
 		}
 		item.DocumentID, item.FilePath = doc.ID, ref
@@ -312,24 +349,32 @@ func (s *smartArchiveService) Import(ctx context.Context, tenantID uint64, userI
 			item.CompletedAt = nil
 			if err := s.repo.UpdateImportItem(ctx, item); err != nil {
 				_ = s.repo.HardDeleteDocument(ctx, tenantID, doc.ID)
-				_ = s.files.DeleteFile(ctx, ref)
+				if !shared {
+					_ = s.files.DeleteFile(ctx, ref)
+				}
 				return batch, err
 			}
 		} else if errors.Is(itemErr, gorm.ErrRecordNotFound) || itemErr == nil {
 			if err := s.repo.CreateImportItem(ctx, item); err != nil {
 				_ = s.repo.HardDeleteDocument(ctx, tenantID, doc.ID)
-				_ = s.files.DeleteFile(ctx, ref)
+				if !shared {
+					_ = s.files.DeleteFile(ctx, ref)
+				}
 				return batch, err
 			}
 		} else {
 			_ = s.repo.HardDeleteDocument(ctx, tenantID, doc.ID)
-			_ = s.files.DeleteFile(ctx, ref)
+			if !shared {
+				_ = s.files.DeleteFile(ctx, ref)
+			}
 			return batch, itemErr
 		}
 		if s.resources != nil {
 			if err := s.resources.Bind(ctx, ref, types.ResourceOwnerSmartArchive, doc.ID, types.ResourceRelationSourceFile); err != nil {
 				_ = s.repo.HardDeleteDocument(ctx, tenantID, doc.ID)
-				_ = s.files.DeleteFile(ctx, ref)
+				if !shared {
+					_ = s.files.DeleteFile(ctx, ref)
+				}
 				return batch, err
 			}
 		}
@@ -610,6 +655,9 @@ func (s *smartArchiveService) ProcessMirror(ctx context.Context, task *asynq.Tas
 		return s.finishMirrorTaskFailure(ctx, payload.TenantID, payload.DocumentID, payload.RunID, err)
 	}
 	settings, err := s.GetSettings(mirrorCtx, payload.TenantID)
+	if err == nil && settings != nil {
+		err = s.folderMirror(mirrorCtx, doc, settings)
+	}
 	if err != nil || settings == nil || strings.TrimSpace(settings.ManagedKnowledgeBaseID) == "" {
 		if err == nil {
 			err = errors.New("smart archive managed knowledge base is unavailable")
@@ -896,7 +944,19 @@ func (s *smartArchiveService) processOneWithDocument(ctx context.Context, tenant
 	// downstream consumer starts. The managed Knowledge Base receives the
 	// artifact ID below and reuses it for indexing rather than parsing bytes a
 	// second time.
-	parseResult, parserErr := s.parseForArtifact(archiveContextWithTenant(ctx, tenantID), upload)
+	var parseResult *types.ReadResult
+	var parserErr error
+	if s.parseArtifacts != nil && doc.FileHash != "" {
+		if artifact, e := s.parseArtifacts.GetByFingerprint(ctx, tenantID, doc.FileHash, types.DocumentParseArtifactVersion); e == nil && artifact != nil && artifact.SourceDocumentID != doc.ID && artifact.MarkdownContent != "" {
+			var cached types.ReadResult
+			if json.Unmarshal(artifact.Result, &cached) == nil && cached.MarkdownContent != "" {
+				parseResult = &cached
+			}
+		}
+	}
+	if parseResult == nil {
+		parseResult, parserErr = s.parseForArtifact(archiveContextWithTenant(ctx, tenantID), upload)
+	}
 	if parserErr != nil {
 		if errors.Is(parserErr, ErrArchiveImageOCRNeedsReview) {
 			// The original image was persisted before parsing. Keep it available
@@ -931,6 +991,29 @@ func (s *smartArchiveService) processOneWithDocument(ctx context.Context, tenant
 		return err
 	}
 	fields, evidence := extractArchiveFields(doc, content)
+	issue := s.enrichFields(ctx, doc, fields, &evidence)
+	manual := map[string]string{}
+	_ = json.Unmarshal([]byte(doc.ManualFields), &manual)
+	for key, value := range manual {
+		fields[key] = value
+		evidence = append(evidence, &types.ArchiveFieldEvidence{TenantID: tenantID, DocumentID: doc.ID, FieldName: key, Value: value, Confidence: 1, Quote: "Manual correction", LocatorKind: types.ArchiveLocatorText, Locator: types.JSON("{}"), IsManual: true})
+	}
+	if v := manual["document_type"]; v != "" {
+		doc.DocumentType = types.ArchiveDocumentType(v)
+	}
+	if v := manual["agreement_number"]; v != "" {
+		doc.AgreementNumber = v
+	}
+	if v := manual["amount"]; v != "" {
+		doc.Amount, _ = strconv.ParseFloat(strings.ReplaceAll(v, ",", ""), 64)
+	}
+	for key, target := range map[string]**time.Time{"expires_at": &doc.ExpiresAt, "signed_at": &doc.SignedAt, "effective_at": &doc.EffectiveAt, "returned_at": &doc.ReturnedAt, "renewed_at": &doc.RenewedAt} {
+		if v := manual[key]; v != "" {
+			if dt, e := parseArchiveFieldDate(key, v); e == nil {
+				*target = &dt
+			}
+		}
+	}
 	fieldJSON, _ := json.Marshal(fields)
 	doc.ExtractedFields = types.JSON(fieldJSON)
 	if len(evidence) > 0 {
@@ -962,6 +1045,10 @@ func (s *smartArchiveService) processOneWithDocument(ctx context.Context, tenant
 		doc.ExtractionStatus = types.ArchiveExtractionReview
 		doc.ErrorMessage = "未识别到可验证字段，请检查图片清晰度或点击重新识别"
 	}
+	if issue != "" {
+		doc.ExtractionStatus = types.ArchiveExtractionReview
+		doc.ErrorMessage = issue
+	}
 	doc.ExtractionProgress = 100
 	if err := s.repo.UpdateDocument(ctx, doc); err != nil {
 		return err
@@ -989,18 +1076,31 @@ func (s *smartArchiveService) processOneWithDocument(ctx context.Context, tenant
 }
 
 func (s *smartArchiveService) linkRelatedDocuments(ctx context.Context, doc *types.ArchiveDocument) error {
-	if strings.TrimSpace(doc.AgreementNumber) == "" {
+	if strings.TrimSpace(doc.AgreementNumber) == "" && (doc.CustomerID == "" || doc.Amount <= 0) {
 		return nil
 	}
-	rows, err := s.repo.ListDocuments(ctx, doc.TenantID, doc.AgreementNumber, false)
+	rows, err := s.repo.ListDocuments(ctx, doc.TenantID, "", false)
 	if err != nil {
 		return err
 	}
 	for _, other := range rows {
-		if other.ID == doc.ID || other.AgreementNumber != doc.AgreementNumber {
+		if other.FolderID != doc.FolderID || other.ID == doc.ID {
 			continue
 		}
-		if err := s.repo.CreateDocumentLink(ctx, &types.ArchiveDocumentLink{TenantID: doc.TenantID, FromDocumentID: doc.ID, ToDocumentID: other.ID, Relation: "same_agreement", LinkStatus: types.ArchiveLinkConfirmed}); err != nil {
+		sameNumber := doc.AgreementNumber != "" && other.AgreementNumber == doc.AgreementNumber
+		samePayment := doc.CustomerID != "" && doc.CustomerID == other.CustomerID && doc.Amount > 0 && doc.Amount == other.Amount && doc.Currency == other.Currency
+		if !sameNumber && !samePayment {
+			continue
+		}
+		status := types.ArchiveLinkPending
+		relation := "same_amount"
+		if sameNumber {
+			relation = "same_agreement"
+			if doc.CustomerID == other.CustomerID && doc.CustomerID != "" {
+				status = types.ArchiveLinkConfirmed
+			}
+		}
+		if err := s.repo.CreateDocumentLink(ctx, &types.ArchiveDocumentLink{TenantID: doc.TenantID, FromDocumentID: doc.ID, ToDocumentID: other.ID, Relation: relation, LinkStatus: status}); err != nil {
 			return err
 		}
 	}
@@ -1546,6 +1646,24 @@ func (s *smartArchiveService) detectReminderCandidates(ctx context.Context, doc 
 			items[0].field = "expires_at"
 		}
 	}
+	if doc.TemplateID != "" {
+		for _, tpl := range s.templates(ctx, doc.TenantID) {
+			if tpl.ID != doc.TemplateID {
+				continue
+			}
+			var def types.ArchiveDefinition
+			if json.Unmarshal([]byte(tpl.Definition), &def) == nil {
+				for _, f := range def.Fields {
+					if f.Days != nil {
+						items = append(items, struct {
+							field, typ, title, description string
+							offset                         int
+						}{f.Name, string(types.ArchiveReminderExpiry), tpl.Name + " · " + f.Name, doc.Title, *f.Days})
+					}
+				}
+			}
+		}
+	}
 	for _, item := range items {
 		if doc.DocumentType == types.ArchiveDocumentLoanAgreement && item.typ == string(types.ArchiveReminderReturn) && returned {
 			continue
@@ -1654,6 +1772,9 @@ func (s *smartArchiveService) UpdateCustomer(ctx context.Context, tenantID uint6
 		row.Name = strings.TrimSpace(name)
 		row.Normalized = normalizeArchiveText(row.Name)
 	}
+	if roles, ok := changes["roles"].(string); ok {
+		row.Roles = strings.TrimSpace(roles)
+	}
 	if aliases, ok := changes["aliases"]; ok {
 		if data, err := json.Marshal(aliases); err == nil {
 			row.Aliases = types.JSON(data)
@@ -1741,6 +1862,9 @@ func (s *smartArchiveService) deleteManagedKnowledgeMirror(ctx context.Context, 
 	if err != nil {
 		return err
 	}
+	if doc.FolderID != "" && settings != nil {
+		settings.ManagedKnowledgeBaseID = doc.FolderID
+	}
 	if settings == nil || strings.TrimSpace(settings.ManagedKnowledgeBaseID) == "" || knowledge.KnowledgeBaseID != settings.ManagedKnowledgeBaseID || !managedArchiveMirrorMatches(knowledge, doc.ID) {
 		return ErrArchiveManagedMirrorMismatch
 	}
@@ -1768,6 +1892,18 @@ func (s *smartArchiveService) UpdateDocument(ctx context.Context, tenantID uint6
 	if err != nil {
 		return nil, err
 	}
+	manual := map[string]string{}
+	_ = json.Unmarshal([]byte(row.ManualFields), &manual)
+	if manual == nil {
+		manual = map[string]string{}
+	}
+	for k, v := range changes {
+		if k != "customer" && k != "customer_id" {
+			manual[k] = strings.TrimSpace(fmt.Sprint(v))
+		}
+	}
+	raw, _ := json.Marshal(manual)
+	row.ManualFields = string(raw)
 	if value, ok := changes["title"].(string); ok && strings.TrimSpace(value) != "" {
 		row.Title = strings.TrimSpace(value)
 	}
@@ -1824,7 +1960,7 @@ func (s *smartArchiveService) UpdateDocument(ctx context.Context, tenantID uint6
 	// manual evidence row for corrected scalar fields.
 	if evidence, evidenceErr := s.repo.ListEvidence(ctx, tenantID, row.ID); evidenceErr == nil {
 		for key, value := range changes {
-			if key == "title" || key == "customer" || key == "customer_id" || key == "document_type" || key == "business_type" || key == "agreement_number" || key == "currency" || key == "amount" || key == "signed_at" || key == "effective_at" || key == "expires_at" || key == "return_due_at" || key == "returned_at" || key == "renewed_at" {
+			if key != "" {
 				textValue := strings.TrimSpace(fmt.Sprint(value))
 				if textValue == "" {
 					continue
@@ -1838,6 +1974,9 @@ func (s *smartArchiveService) UpdateDocument(ctx context.Context, tenantID uint6
 	// detection so a changed date supersedes the old pending suggestion while
 	// preserving any formal reminder the user already created.
 	if extracted := map[string]string{}; json.Unmarshal(row.ExtractedFields, &extracted) == nil {
+		for key, value := range manual {
+			extracted[key] = value
+		}
 		for key, value := range changes {
 			if key == "signed_at" || key == "effective_at" || key == "expires_at" || key == "return_due_at" || key == "returned_at" || key == "renewed_at" {
 				extracted[key] = strings.TrimSpace(fmt.Sprint(value))
@@ -2461,8 +2600,11 @@ func (s *smartArchiveService) CreateReminderFromCandidate(ctx context.Context, t
 			return nil, ErrArchivePermission
 		}
 	}
+	if !s.canReceive(ctx, tenantID, candidate.DocumentID, assigneeID) {
+		return nil, ErrArchivePermission
+	}
 	dueUTC := due.UTC()
-	reminder := &types.ArchiveReminder{TenantID: tenantID, DocumentID: candidate.DocumentID, CustomerID: candidate.CustomerID, AssigneeID: assigneeID, Type: candidate.Type, Title: candidate.Title, Description: candidate.Description, Rule: types.JSON(ruleJSON), Status: types.ArchiveReminderDraft, Confidence: candidate.Confidence, DueAt: &dueUTC, CreatedBy: userID}
+	reminder := &types.ArchiveReminder{TenantID: tenantID, DocumentID: candidate.DocumentID, CustomerID: candidate.CustomerID, AssigneeID: assigneeID, Type: candidate.Type, Title: candidate.Title, Description: candidate.Description, Rule: types.JSON(ruleJSON), Status: types.ArchiveReminderActive, Confidence: candidate.Confidence, DueAt: &dueUTC, CreatedBy: userID}
 	if err := s.repo.CreateReminderFromCandidate(ctx, candidate, reminder); err != nil {
 		if errors.Is(err, gorm.ErrDuplicatedKey) {
 			// Another request may have won the transaction between the initial
@@ -2479,6 +2621,11 @@ func (s *smartArchiveService) CreateReminderFromCandidate(ctx context.Context, t
 }
 
 func (s *smartArchiveService) CreateReminder(ctx context.Context, tenantID uint64, userID string, row *types.ArchiveReminder) (*types.ArchiveReminder, error) {
+	if types.CurrentArchiveScope(ctx) != nil {
+		if _, err := s.GetDocument(ctx, tenantID, row.DocumentID); err != nil {
+			return nil, err
+		}
+	}
 	row.TenantID = tenantID
 	if row.AssigneeID == "" {
 		row.AssigneeID = userID
@@ -2515,6 +2662,9 @@ func (s *smartArchiveService) UpdateReminderStatus(ctx context.Context, tenantID
 	row.Status = status
 	row.SnoozedUntil = snooze
 	if strings.TrimSpace(assigneeID) != "" {
+		if !s.canReceive(ctx, tenantID, row.DocumentID, strings.TrimSpace(assigneeID)) {
+			return nil, ErrArchivePermission
+		}
 		row.AssigneeID = strings.TrimSpace(assigneeID)
 	}
 	if err := s.repo.UpdateReminder(ctx, row); err != nil {
@@ -2563,7 +2713,7 @@ func (s *smartArchiveService) RunDueReminders(ctx context.Context) error {
 		if row == nil || row.DueAt == nil {
 			continue
 		}
-		if !s.legalWorkspaceEnabled(ctx, row.TenantID) {
+		if !s.archiveEnabled(ctx, row.TenantID) || !s.canReceive(ctx, row.TenantID, row.DocumentID, row.AssigneeID) {
 			continue
 		}
 		if row.Status == types.ArchiveReminderSnoozed {
@@ -2597,15 +2747,14 @@ func (s *smartArchiveService) RunDueReminders(ctx context.Context) error {
 	return firstErr
 }
 
-// legalWorkspaceEnabled keeps reminder delivery fail-closed for tenants that
-// have disabled the shared legal shell. A nil tenant repository is retained as
+// archiveEnabled checks the independent tenant switch before dispatch. A nil tenant repository is retained as
 // an in-memory/test fallback; production containers always provide it.
-func (s *smartArchiveService) legalWorkspaceEnabled(ctx context.Context, tenantID uint64) bool {
+func (s *smartArchiveService) archiveEnabled(ctx context.Context, tenantID uint64) bool {
 	if s.tenantRepo == nil {
 		return true
 	}
 	tenant, err := s.tenantRepo.GetTenantByID(ctx, tenantID)
-	return err == nil && tenant != nil && tenant.LegalWorkspaceConfig.IsEnabled()
+	return err == nil && tenant != nil && tenant.ArchiveEnabled != nil && *tenant.ArchiveEnabled
 }
 
 func hasArchiveReturnRecord(ctx context.Context, repo interfaces.ArchiveRepository, loan *types.ArchiveDocument) bool {
@@ -3053,4 +3202,24 @@ func extractArchiveFields(doc *types.ArchiveDocument, content string) (map[strin
 	}
 	doc.AgreementNumber = fields["agreement_number"]
 	return fields, evidence
+}
+
+// ArchiveSample parses a bounded sample without creating durable records,
+// reminders, or a knowledge-base mirror.
+func (s *smartArchiveService) ArchiveSample(ctx context.Context, name, mime string, reader io.Reader) (string, error) {
+	safe, err := secutils.SafeFileName(name)
+	if err != nil {
+		return "", ErrArchiveInvalidFile
+	}
+	ext := strings.ToLower(filepath.Ext(safe))
+	if !archiveExtensionAllowed(ext) || validateArchiveUploadMIME(ext, mime) != nil {
+		return "", ErrArchiveInvalidFile
+	}
+	max := int64(secutils.GetMaxFileSizeMB()) * 1024 * 1024
+	data, err := io.ReadAll(io.LimitReader(reader, max+1))
+	if err != nil || len(data) == 0 || int64(len(data)) > max || validateArchiveUploadContent(ext, data) != nil {
+		return "", ErrArchiveInvalidFile
+	}
+	text, err := s.parse(ctx, storedArchiveUpload{name: safe, mime: mime, size: int64(len(data)), data: data})
+	return limitedArchiveText(text, 18000), err
 }

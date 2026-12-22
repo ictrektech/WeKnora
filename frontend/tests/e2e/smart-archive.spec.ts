@@ -114,7 +114,10 @@ test('loads documents while settings are blocked and retains partial bulk failur
     if (path.endsWith('/system/capabilities')) {
       return json(route, { success: true, data: { edition: 'community', capabilities: {} } })
     }
-    if (path.endsWith('/tenants/kv/legal-workspace-config')) {
+    if (path.endsWith('/tenants/kv/legal-workspace-config')) return json(route, { success: true, data: {enabled:false} })
+    if (path.endsWith('/archive/workspace')) return json(route, {success:true,data:{folders:[],templates:[],editable:['']}})
+    if (path.endsWith('/archive/documents')) return json(route, {success:true,data:url.searchParams.get('archived')==='true'?[]:bulkActionDone?[documents[1]]:documents})
+    if (path.endsWith('/archive/access')) {
       return json(route, { success: true, data: { enabled: true } })
     }
     if (path.endsWith('/archive/settings')) {
@@ -173,7 +176,8 @@ test('loads documents while settings are blocked and retains partial bulk failur
   })
 
   await page.goto('/platform/smart-archive')
-  await expect(page.getByRole('heading', { name: 'Contract Archive' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Smart Archive' })).toBeVisible()
+  await page.getByRole('button',{name:'All records'}).click()
   await expect(page.getByTestId('archive-row-archive-1')).toBeVisible()
   await expect(page.getByTestId('archive-row-archive-failed')).toBeVisible()
   expect(settingsReleased).toBe(false)
@@ -187,12 +191,13 @@ test('loads documents while settings are blocked and retains partial bulk failur
   await expect(stages).toContainText(['Queued', 'Processing content', 'Extracting fields', 'Linking', 'Finalizing'])
   await expect(stages).toHaveText(['QueuedCompleted', 'Processing contentCompleted', 'Extracting fieldsCompleted', 'LinkingCompleted', 'FinalizingCompleted'])
   await expect(stageCard).not.toContainText(/\d+%/)
-  await page.locator('.t-drawer__close-btn').click()
+  await page.getByRole('dialog').getByRole('button',{name:/Close/}).click()
 
   await page.getByTestId('archive-search').fill('AG-001')
   await page.getByTestId('archive-search').press('Enter')
   await expect.poll(() => searchBodies.at(-1)?.query).toBe('AG-001')
 
+  await page.getByTestId('archive-search').fill('')
   page.on('dialog', (dialog) => void dialog.accept())
   await page.getByTestId('archive-select-all').click()
   await page.getByTestId('archive-bulk-archive').click()

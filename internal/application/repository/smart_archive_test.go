@@ -466,3 +466,34 @@ func TestSmartArchiveRepositoryUpdateImportItemDoesNotRecreateDeletedRow(t *test
 	_, err := f.repo.GetImportItem(ctx, 1, item.ID)
 	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
 }
+
+func TestArchiveFolderScopeFiltersBeforeCountAndHydration(t *testing.T) {
+	f := newSmartArchiveRepositoryFixture(t)
+	ctx := context.Background()
+	allowed := newArchiveDocument(1, "visible", "1")
+	secret := newArchiveDocument(1, "private", "2")
+	secret.FolderID = "private"
+	for _, d := range []*types.ArchiveDocument{allowed, secret} {
+		require.NoError(t, f.repo.CreateDocument(ctx, d))
+		require.NoError(t, f.repo.CreateReminder(ctx, &types.ArchiveReminder{TenantID: 1, DocumentID: d.ID, Title: d.Title, AssigneeID: "a"}))
+	}
+	require.NoError(t, f.repo.CreateDocumentLink(ctx, &types.ArchiveDocumentLink{TenantID: 1, FromDocumentID: allowed.ID, ToDocumentID: secret.ID, Relation: "manual"}))
+	restricted := types.WithArchiveScope(ctx, &types.ArchiveScope{Actor: "a", Allowed: []string{""}})
+	_, err := f.repo.GetDocument(restricted, 1, secret.ID)
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	docs, err := f.repo.ListDocuments(restricted, 1, "", false)
+	require.NoError(t, err)
+	require.Len(t, docs, 1)
+	require.Empty(t, docs[0].Links)
+	results, err := f.repo.Search(restricted, 1, &types.ArchiveSearchRequest{})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, results.Total)
+	reminders, err := f.repo.ListReminders(restricted, 1, "")
+	require.NoError(t, err)
+	require.Len(t, reminders, 1)
+	require.NoError(t, f.repo.DeleteReminder(restricted, 1, reminders[0].ID))
+	remaining, err := f.repo.ListReminders(ctx, 1, "")
+	require.NoError(t, err)
+	require.Len(t, remaining, 1)
+	require.Error(t, f.repo.DeleteReminder(restricted, 1, remaining[0].ID))
+}

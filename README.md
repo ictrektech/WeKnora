@@ -463,3 +463,8 @@ Thanks to everyone who has contributed:
 ## License
 
 This project is licensed under the [MIT License](./LICENSE). You are free to use, modify, and distribute the code with proper attribution.
+
+
+## HybRAG
+
+HybRAG provides Smart Archive independently of Legal Workspace. Administrators can enable it under Settings → Integrations. Upgrades preserve existing access. See [Smart Archive and API](ictrek.app/docs/api/smart-archive.en.md).

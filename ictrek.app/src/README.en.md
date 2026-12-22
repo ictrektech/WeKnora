@@ -119,3 +119,8 @@ On VOS with Traefik v3, opening the app root directly in a browser redirects to 
 ## Cross-node compute nodes
 
 Install the full HybRAG app on both VOS nodes. On the provider, open **System settings → Compute nodes**, enable sharing, generate a one-time access code, and optionally enable **Document processing** (PDF parsing/OCR/image captioning) and **Text inference** (sharing local chat models for remote document summary and auto question generation). On the consumer, add the node or click **Check** to discover authorized capabilities and models, then select per-knowledge-base compute targets for summary and auto question generation. Processing Trace displays execution nodes, measured durations, and failure reasons.
+
+
+## Smart Archive
+
+Administrators can enable Smart Archive under Settings → Integrations. Upgrades retain files, records and the previous setting. Configure folder access before importing. See Smart Archive and API in the in-app API documentation.

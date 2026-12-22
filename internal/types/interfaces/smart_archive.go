@@ -87,6 +87,8 @@ type ArchiveRepository interface {
 }
 
 type SmartArchiveService interface {
+	ArchiveSample(context.Context, string, string, io.Reader) (string, error)
+	ArchiveAnswer(context.Context, uint64, string, string, []*types.ArchiveDocument) (string, error)
 	GetSettings(context.Context, uint64) (*types.ArchiveSettings, error)
 	UpdateSettings(context.Context, uint64, *types.ArchiveSettings) (*types.ArchiveSettings, error)
 	Import(context.Context, uint64, string, []*types.ArchiveUpload) (*types.ArchiveImportBatch, error)

@@ -120,6 +120,7 @@ type Tenant struct {
 	MemoryConfig *MemoryConfig `yaml:"memory_config" json:"memory_config" gorm:"type:jsonb"`
 	// Legal workspace config: tenant-level entry/access switch for contract review.
 	// Nil follows the deployment default; persisted tenant settings remain authoritative.
+	ArchiveEnabled        *bool                  `json:"archive_enabled" gorm:"column:archive_enabled"`
 	LegalWorkspaceConfig  *LegalWorkspaceConfig  `yaml:"legal_workspace_config" json:"legal_workspace_config" gorm:"column:legal_workspace_config;type:jsonb"`
 	PatentWorkspaceConfig *PatentWorkspaceConfig `yaml:"patent_workspace_config" json:"patent_workspace_config" gorm:"column:patent_workspace_config;type:jsonb"`
 	// Assistant config: display name and access ceiling of the WeKnora assistant
@@ -153,6 +154,9 @@ func (t *Tenant) GetEffectiveEngines() []RetrieverEngineParams {
 func (t *Tenant) BeforeCreate(tx *gorm.DB) error {
 	if t.RetrieverEngines.Engines == nil {
 		t.RetrieverEngines.Engines = []RetrieverEngineParams{}
+	}
+	if t.ArchiveEnabled == nil {
+		t.ArchiveEnabled = new(bool)
 	}
 	if t.LegalWorkspaceConfig == nil {
 		t.LegalWorkspaceConfig = DefaultLegalWorkspaceConfig()

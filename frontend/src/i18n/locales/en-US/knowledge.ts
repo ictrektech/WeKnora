@@ -1956,7 +1956,7 @@ export default {
     bulkIgnoreCandidatesConfirm: 'Ignore the selected {count} items? They will not create reminders, but their records will be retained.',
     bulkIgnoreCandidatesSuccess: 'Ignored {count} items.',
     eyebrow: 'Archive workspace',
-    title: 'Contract Archive',
+    title: 'Smart Archive',
     subtitle: 'Preserve historical documents, customer information, and important dates.',
     importFiles: 'Import files',
     importing: 'Importing',

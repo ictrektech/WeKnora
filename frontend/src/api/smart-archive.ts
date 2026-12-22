@@ -11,14 +11,14 @@ export type ArchiveReminderStatus = 'draft' | 'active' | 'snoozed' | 'handled' |
 export type ArchiveBulkAction = 'archive' | 'restore' | 'delete' | 'purge' | 'ignore'
 
 export interface ArchiveEvidence { id: string; document_id: string; knowledge_id?: string; chunk_id?: string; field_name: string; value: string; confidence: number; quote: string; locator_kind: string; locator: Record<string, unknown>; source_start: number; source_end: number; is_manual: boolean }
-export interface ArchiveCustomer { id: string; name: string; normalized: string; aliases: string[]; notes?: string }
-export interface ArchiveDocument { id: string; import_batch_id?: string; title: string; file_name: string; file_type: string; file_size: number; document_type: ArchiveDocumentType; business_type: string; customer_id?: string; agreement_number: string; signed_at?: string; effective_at?: string; expires_at?: string; return_due_at?: string; returned_at?: string; renewed_at?: string; amount: number; currency: string; extracted_fields: Record<string, string>; extraction_status: ArchiveExtractionStatus; extraction_progress: number; error_message?: string; mirror_status?: ArchiveMirrorStatus; mirror_error_message?: string; archived_at?: string; trashed_at?: string; created_at: string; updated_at: string; customer?: ArchiveCustomer; links?: Array<{ id: string; from_document_id: string; to_document_id: string; relation: string; link_status: string }>; evidence?: ArchiveEvidence[] }
+export interface ArchiveCustomer { roles?:string; id: string; name: string; normalized: string; aliases: string[]; notes?: string }
+export interface ArchiveDocument { folder_id?: string; template_id?: string; business_status?: string; tags?: string; id: string; import_batch_id?: string; title: string; file_name: string; file_type: string; file_size: number; document_type: ArchiveDocumentType; business_type: string; customer_id?: string; agreement_number: string; signed_at?: string; effective_at?: string; expires_at?: string; return_due_at?: string; returned_at?: string; renewed_at?: string; amount: number; currency: string; extracted_fields: Record<string, string>; extraction_status: ArchiveExtractionStatus; extraction_progress: number; error_message?: string; mirror_status?: ArchiveMirrorStatus; mirror_error_message?: string; archived_at?: string; trashed_at?: string; created_at: string; updated_at: string; customer?: ArchiveCustomer; links?: Array<{ id: string; from_document_id: string; to_document_id: string; relation: string; link_status: string }>; evidence?: ArchiveEvidence[] }
 export interface ArchiveBatch { id: string; total: number; completed: number; failed: number; status: string; created_at: string; updated_at: string }
 export interface ArchiveReminder { id: string; document_id?: string; customer_id?: string; assignee_id: string; type: string; title: string; description: string; rule: Record<string, unknown>; status: ArchiveReminderStatus; confidence: number; due_at?: string; snoozed_until?: string; created_at: string }
 export interface ArchiveReminderCandidate { id: string; document_id: string; document_title: string; customer_id?: string; assignee_id?: string; type: string; source_field: string; event_at: string; suggested_offset_days: number; title: string; description: string; confidence: number; quote: string; locator: Record<string, unknown>; rule: Record<string, unknown>; needs_review: boolean; status: 'pending' | 'created' | 'superseded' | 'ignored'; reminder_id?: string; created_at: string; updated_at: string }
 export interface ArchiveNotification { id: string; reminder_id?: string; occurrence_id?: string; title: string; body: string; read_at?: string; created_at: string }
 export interface ArchiveBulkActionResult { action: ArchiveBulkAction; requested: number; succeeded: number; failed: number; items: Array<{ id: string; success: boolean; error?: string }> }
-export interface ArchiveSettings { id: string; managed_knowledge_base_id: string; timezone: string; extraction_model_id: string; extraction_version: string; trash_retention_days: number }
+export interface ArchiveSettings { text_model_id?:string; assistant_model_id?:string; embedding_model_id?:string; rerank_model_id?:string; id: string; managed_knowledge_base_id: string; timezone: string; extraction_model_id: string; extraction_version: string; trash_retention_days: number }
 export interface ArchiveSearchResponse { answer: string; documents: ArchiveDocument[]; customers: ArchiveCustomer[]; citations: Array<{ document_id: string; field_name?: string; quote: string; locator: Record<string, unknown> }>; total: number }
 export interface ArchiveSearchFilters {
   document_type?: ArchiveDocumentType
@@ -70,9 +70,9 @@ export const listArchiveNotifications = (unread = false) => get<ArchiveApiRespon
 export const markArchiveNotificationRead = (id: string) => post(`/api/v1/archive/notifications/${id}/read`)
 export const deleteArchiveNotification = (id: string) => del(`/api/v1/archive/notifications/${id}`)
 
-export const importArchiveFiles = (files: File[], onProgress?: (value: number) => void) => {
+export const importArchiveFiles = (files: File[], onProgress?: (value: number) => void, folder = "", template = "") => {
   const data = new FormData(); files.forEach((file) => data.append('files', file))
-  return postUpload('/api/v1/archive/import-batches', data, (event) => { if (event.total) onProgress?.(Math.round((event.loaded / event.total) * 100)) }) as Promise<ArchiveApiResponse<ArchiveBatch>>
+  return postUpload(`/api/v1/archive/import-batches?folder_id=${encodeURIComponent(folder)}&template_id=${encodeURIComponent(template)}`, data, (event) => { if (event.total) onProgress?.(Math.round((event.loaded / event.total) * 100)) }) as Promise<ArchiveApiResponse<ArchiveBatch>>
 }
 
 export function streamArchiveBatch(id: string, signal: AbortSignal, onProgress: (batch: ArchiveBatch) => void) {

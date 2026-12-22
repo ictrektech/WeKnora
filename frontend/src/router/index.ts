@@ -15,6 +15,7 @@ import { MessagePlugin } from 'tdesign-vue-next'
 import i18n from '@/i18n'
 import { normalizeSettingsSection } from '@/config/settingsRoute'
 import { usePatentWorkspaceStore } from '@/stores/patentWorkspace'
+import { useArchiveAccess } from '@/stores/archiveAccess'
 import { useLegalWorkspaceStore } from '@/stores/legalWorkspace'
 import { isToolboxSection, toolboxLocation } from '@/config/toolbox'
 
@@ -138,8 +139,8 @@ const router = createRouter({
         {
           path: "smart-archive",
           name: "legalSmartArchive",
-          component: () => import("../views/legal/SmartArchive.vue"),
-          meta: { requiresInit: true, requiresAuth: true, requiresLegalWorkspace: true },
+          component: () => import("../views/archive/Workspace.vue"),
+          meta: { requiresInit: true, requiresAuth: true, requiresArchive: true },
         },
         {
           path: "legal-assistant",
@@ -509,6 +510,11 @@ router.beforeEach(async (to, from, next) => {
     }
   }
 
+  if (to.meta.requiresArchive) {
+    const archive = useArchiveAccess()
+    await archive.load()
+    if (!archive.enabled) return next('/platform/knowledge-bases')
+  }
   if (to.meta.requiresLegalWorkspace === true) {
     const legalWorkspace = useLegalWorkspaceStore()
     try {

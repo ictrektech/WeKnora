@@ -104,6 +104,10 @@ const (
 )
 
 type ArchiveSettings struct {
+	TextModelID            string    `json:"text_model_id"`
+	AssistantModelID       string    `json:"assistant_model_id"`
+	EmbeddingModelID       string    `json:"embedding_model_id"`
+	RerankModelID          string    `json:"rerank_model_id"`
 	ID                     string    `json:"id" gorm:"type:varchar(36);primaryKey"`
 	TenantID               uint64    `json:"tenant_id" gorm:"not null;uniqueIndex"`
 	ManagedKnowledgeBaseID string    `json:"managed_knowledge_base_id" gorm:"type:varchar(36);not null;default:''"`
@@ -226,6 +230,11 @@ type ArchiveMirrorTaskPayload struct {
 }
 
 type ArchiveDocument struct {
+	FolderID           string                  `json:"folder_id"`
+	TemplateID         string                  `json:"template_id"`
+	BusinessStatus     string                  `json:"business_status"`
+	Tags               string                  `json:"tags"`
+	ManualFields       string                  `json:"manual_fields" gorm:"default:'{}'"`
 	ID                 string                  `json:"id" gorm:"type:varchar(36);primaryKey"`
 	TenantID           uint64                  `json:"tenant_id" gorm:"not null;index"`
 	ImportBatchID      string                  `json:"import_batch_id" gorm:"type:varchar(36);index"`
@@ -298,6 +307,7 @@ func (d *ArchiveDocument) BeforeCreate(_ *gorm.DB) error {
 }
 
 type ArchiveCustomer struct {
+	Roles      string    `json:"roles"`
 	ID         string    `json:"id" gorm:"type:varchar(36);primaryKey"`
 	TenantID   uint64    `json:"tenant_id" gorm:"not null;index"`
 	Name       string    `json:"name" gorm:"type:varchar(512);not null"`

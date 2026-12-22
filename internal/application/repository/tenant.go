@@ -123,7 +123,7 @@ func (r *tenantRepository) UpdateTenant(ctx context.Context, tenant *types.Tenan
 	// Never let an unrelated update restore a cleared KB generation or
 	// re-enable indexing outside MessageService's history lock.
 	return r.db.WithContext(ctx).Model(&types.Tenant{}).Where("id = ?", tenant.ID).
-		Omit("ChatHistoryConfig").Updates(tenant).Error
+		Omit("ChatHistoryConfig", "ArchiveEnabled").Updates(tenant).Error
 }
 
 func (r *tenantRepository) SetChatHistoryConfig(

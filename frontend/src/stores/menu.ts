@@ -4,6 +4,7 @@ import i18n from '@/i18n'
 import { useAuthStore } from '@/stores/auth'
 import { useDeploymentCapabilitiesStore } from '@/stores/deploymentCapabilities'
 import { usePatentWorkspaceStore } from '@/stores/patentWorkspace'
+import { useArchiveAccess } from '@/stores/archiveAccess'
 import { useLegalWorkspaceStore } from '@/stores/legalWorkspace'
 import type { DeploymentCapabilityKey } from '@/config/deploymentCapabilities'
 import type { QuestionOrigin } from '@/utils/questionOrigin'
@@ -32,6 +33,7 @@ export const useMenuStore = defineStore('menuStore', () => {
       childrenPath: 'chat',
       children: createMenuChildren()
     },
+    { title: '', titleKey: 'smartArchive.title', icon: 'folder-open', path: 'smart-archive' },
     { title: '', titleKey: 'legalWorkspace.title', icon: 'institution', path: 'legal' },
     { title: '', titleKey: 'patentWorkspace.title', icon: 'file-search', path: 'patent' },
     { title: '', titleKey: 'menu.knowledgeBase', icon: 'zhishiku', path: 'knowledge-bases' },
@@ -92,6 +94,7 @@ export const useMenuStore = defineStore('menuStore', () => {
       if (item.path === 'organizations' && !authStore.hasRole('admin')) {
         return false
       }
+      if (item.path === 'smart-archive' && !useArchiveAccess().enabled) return false
       if (item.path === 'patent' && !usePatentWorkspaceStore().enabled) return false
       if (item.path === 'legal' && !legalWorkspace.enabled) {
         return false

@@ -1,0 +1,15 @@
+DROP TABLE archive_changes;
+DROP TABLE archive_templates;
+DROP INDEX idx_archive_folder_docs;
+DROP TABLE archive_folders;
+ALTER TABLE tenants DROP COLUMN archive_enabled;
+ALTER TABLE archive_documents DROP COLUMN folder_id;
+ALTER TABLE archive_documents DROP COLUMN template_id;
+ALTER TABLE archive_documents DROP COLUMN business_status;
+ALTER TABLE archive_documents DROP COLUMN tags;
+ALTER TABLE archive_documents DROP COLUMN manual_fields;
+ALTER TABLE archive_settings DROP COLUMN text_model_id;
+ALTER TABLE archive_settings DROP COLUMN assistant_model_id;
+ALTER TABLE archive_settings DROP COLUMN embedding_model_id;
+ALTER TABLE archive_settings DROP COLUMN rerank_model_id;
+ALTER TABLE archive_customers DROP COLUMN roles;

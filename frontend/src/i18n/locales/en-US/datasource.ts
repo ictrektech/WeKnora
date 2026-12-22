@@ -838,6 +838,7 @@ export default {
       claw: 'Claw Skill',
       mcpserver: 'MCP Server',
       patent: 'Patent Workspace',
+      archive: 'Smart Archive',
       legal: 'Legal Workspace'
     },
     api: {

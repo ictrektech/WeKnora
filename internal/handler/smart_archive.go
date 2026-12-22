@@ -15,14 +15,17 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 type SmartArchiveHandler struct {
+	db      *gorm.DB
 	service interfaces.SmartArchiveService
 }
 
-func NewSmartArchiveHandler(s interfaces.SmartArchiveService) *SmartArchiveHandler {
-	return &SmartArchiveHandler{service: s}
+func NewSmartArchiveHandler(s interfaces.SmartArchiveService, db *gorm.DB) *SmartArchiveHandler {
+	return &SmartArchiveHandler{service: s, db: db}
 }
 
 func archiveContext(c *gin.Context) (string, uint64, bool) { return favoriteContext(c) }
@@ -56,7 +59,12 @@ func (h *SmartArchiveHandler) UpdateSettings(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var input types.ArchiveSettings
+	existing, readErr := h.service.GetSettings(c.Request.Context(), tenant)
+	if readErr != nil {
+		archiveError(c, readErr)
+		return
+	}
+	input := *existing
 	if err := c.ShouldBindJSON(&input); err != nil {
 		c.Error(apperrors.NewBadRequestError("invalid settings body"))
 		return
@@ -163,6 +171,16 @@ func (h *SmartArchiveHandler) ListDocuments(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if c.Query("trash") == "true" {
+		a := types.CurrentArchiveScope(c.Request.Context())
+		var rows []types.ArchiveDocument
+		if err := h.db.WithContext(c.Request.Context()).Where("tenant_id = ? AND folder_id IN ? AND trashed_at IS NOT NULL", tenant, a.Allowed).Order("trashed_at desc").Limit(500).Find(&rows).Error; err != nil {
+			archiveError(c, err)
+			return
+		}
+		archiveResult(c, rows)
+		return
+	}
 	rows, err := h.service.ListDocuments(c.Request.Context(), tenant, c.Query("q"), c.Query("archived") == "true")
 	if err != nil {
 		archiveError(c, err)
@@ -192,7 +210,26 @@ func (h *SmartArchiveHandler) UpdateDocument(c *gin.Context) {
 		c.Error(apperrors.NewBadRequestError("invalid document body"))
 		return
 	}
-	row, err := h.service.UpdateDocument(c.Request.Context(), tenant, c.Param("id"), body)
+	ctx := c.Request.Context()
+	before, err := h.service.GetDocument(ctx, tenant, c.Param("id"))
+	if err != nil {
+		archiveError(c, err)
+		return
+	}
+	for _, key := range []string{"customer", "customer_id"} {
+		if id, ok := body[key].(string); ok && id != "" {
+			var n int64
+			if h.db.WithContext(ctx).Model(&types.ArchiveDocument{}).Where("tenant_id = ? AND folder_id IN ? AND customer_id = ?", tenant, types.CurrentArchiveScope(ctx).Allowed, id).Count(&n).Error != nil || n == 0 {
+				archiveStop(c, 403, "customer unavailable")
+				return
+			}
+		}
+	}
+	row, err := h.service.UpdateDocument(ctx, tenant, c.Param("id"), body)
+	if err == nil {
+		detail, _ := json.Marshal(gin.H{"before": before.ExtractedFields, "after": body})
+		err = h.db.WithContext(ctx).Create(&types.ArchiveChange{ID: uuid.NewString(), TenantID: tenant, Actor: types.CurrentArchiveScope(ctx).Actor, DocumentID: row.ID, Detail: string(detail)}).Error
+	}
 	if err != nil {
 		archiveError(c, err)
 		return

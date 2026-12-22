@@ -101,10 +101,10 @@ import (
 	"github.com/Tencent/WeKnora/internal/models/embedding"
 	"github.com/Tencent/WeKnora/internal/models/limiter" // register built-in vendors
 	"github.com/Tencent/WeKnora/internal/models/utils/ollama"
-	"github.com/Tencent/WeKnora/internal/schedulergateway"
 	"github.com/Tencent/WeKnora/internal/router"
 	"github.com/Tencent/WeKnora/internal/sandbox"
 	"github.com/Tencent/WeKnora/internal/sandbox/admission"
+	"github.com/Tencent/WeKnora/internal/schedulergateway"
 	"github.com/Tencent/WeKnora/internal/storageallowlist"
 	"github.com/Tencent/WeKnora/internal/stream"
 	"github.com/Tencent/WeKnora/internal/tracing/langfuse"
@@ -877,7 +877,9 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// (which is not encoded in the local:// URL).
 	must(container.Invoke(registerChatLocalImageResolver))
 	must(container.Invoke(func(kbSvc interfaces.KnowledgeBaseService, reader interfaces.DocumentReader) {
-		if setter, ok := kbSvc.(interface{ SetDocumentReader(interfaces.DocumentReader) }); ok {
+		if setter, ok := kbSvc.(interface {
+			SetDocumentReader(interfaces.DocumentReader)
+		}); ok {
 			setter.SetDocumentReader(reader)
 		}
 	}))
@@ -897,6 +899,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// them only after the matching handlers are ready.
 	must(container.Invoke(recoverPendingWikiTasks))
 	must(container.Invoke((*handler.VNoteDocumentHandler).Start))
+	must(container.Invoke(initializeArchiveAccess))
 	must(container.Invoke(recoverPendingSmartArchiveImports))
 	must(container.Invoke(recoverPendingSmartArchiveMirrors))
 	must(container.Invoke(startSmartArchiveReminderRunner))

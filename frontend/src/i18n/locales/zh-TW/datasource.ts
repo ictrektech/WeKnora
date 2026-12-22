@@ -610,6 +610,7 @@ export default {
       claw: 'Claw Skill',
       mcpserver: 'MCP Server',
       patent: '專利工作台',
+      archive: '智慧檔案',
       legal: '法律工作台'
     }
   },

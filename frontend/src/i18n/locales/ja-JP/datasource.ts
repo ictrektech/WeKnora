@@ -838,6 +838,7 @@ export default {
       claw: 'Clawスキル',
       mcpserver: 'MCP サーバー',
       patent: '特許ワークスペース',
+      archive: 'スマートアーカイブ',
       legal: 'Legal Workspace'
     },
     api: {

@@ -610,6 +610,7 @@ export default {
       claw: 'Claw Skill',
       mcpserver: 'MCP 서버',
       patent: '특허 워크스페이스',
+      archive: '스마트 아카이브',
       legal: '법률 워크스페이스'
     }
   },

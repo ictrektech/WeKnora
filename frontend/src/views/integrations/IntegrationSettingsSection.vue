@@ -47,6 +47,11 @@
       <ChromeExtensionLanding v-if="tab === 'chrome'" />
       <ClawSkillLanding v-if="tab === 'claw'" />
       <CliIntegrationLanding v-if="tab === 'cli'" />
+      <section v-if="tab === 'archive'" class="section">
+        <h2>{{ $t('integrations.tabs.archive') }}</h2>
+        <p>{{ $i18n.locale.startsWith('zh') ? '关闭后暂停访问和提醒，保留档案及原文。' : 'Turning this off pauses access and reminders. Files and records are retained.' }}</p>
+        <t-switch :value="archive.enabled" :loading="archive.busy" @change="archive.save(Boolean($event))" />
+      </section>
       <LegalWorkspaceSettings v-if="tab === 'legal'" />
       <PatentWorkspaceSettings v-if="tab === 'patent'" />
     </div>
@@ -64,6 +69,7 @@ import ChromeExtensionLanding from '@/views/integrations/ChromeExtensionLanding.
 import ClawSkillLanding from '@/views/integrations/ClawSkillLanding.vue'
 import CliIntegrationLanding from '@/views/integrations/CliIntegrationLanding.vue'
 import PatentWorkspaceSettings from '@/views/settings/PatentWorkspaceSettings.vue'
+import { useArchiveAccess } from '@/stores/archiveAccess'
 import LegalWorkspaceSettings from '@/views/settings/LegalWorkspaceSettings.vue'
 import type { IntegrationTab } from '@/config/integrations'
 import { docsUrl } from '@/utils/docsUrl'
@@ -74,6 +80,7 @@ defineProps<{
   tab: IntegrationTab
 }>()
 
+const archive = useArchiveAccess()
 const route = useRoute()
 
 function applyAgentFilterFromRoute() {

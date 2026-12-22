@@ -44,7 +44,7 @@ test('legal route predicates are shared by the legal workspace shell', () => {
   assert.equal(isLegalAssistantRouteName('legalSmartArchive'), false)
   assert.equal(isLegalWorkspaceRouteName('legalContractReview'), true)
   assert.equal(isLegalWorkspaceRouteName('legalContractReviewDetail'), true)
-  assert.equal(isLegalWorkspaceRouteName('legalSmartArchive'), true)
+  assert.equal(isLegalWorkspaceRouteName('legalSmartArchive'), false)
   assert.equal(isLegalWorkspaceRouteName('legalAssistantChat'), true)
   assert.equal(isLegalWorkspaceRouteName('chat'), false)
 })

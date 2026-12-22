@@ -2,6 +2,7 @@ package access
 
 import (
 	"context"
+	"strings"
 
 	"github.com/Tencent/WeKnora/internal/types"
 )
@@ -9,6 +10,17 @@ import (
 func CanReadPrivateKB(ctx context.Context, kb *types.KnowledgeBase) bool {
 	if kb == nil {
 		return false
+	}
+	if strings.HasPrefix(kb.Description, types.ManagedSmartArchiveKnowledgeBaseMarker) {
+		if check := types.ArchiveMirrorCheck(ctx); check != nil {
+			return check(kb)
+		}
+		// Internal workers have no interactive caller. User requests must carry
+		// the current folder check even when a cached KB grant exists.
+		caller := types.CallerFromContext(ctx)
+		_, hasPrincipal := types.PrincipalFromContext(ctx)
+		_, hasKey := types.TenantAPIKeyScopeFromContext(ctx)
+		return caller.UserID == "" && !hasPrincipal && !hasKey
 	}
 	if kb.PrivateOwnerID == "" {
 		return true

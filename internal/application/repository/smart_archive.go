@@ -88,7 +88,7 @@ func (r *smartArchiveRepository) CreateBatch(ctx context.Context, row *types.Arc
 }
 func (r *smartArchiveRepository) GetBatch(ctx context.Context, tenantID uint64, id string) (*types.ArchiveImportBatch, error) {
 	var row types.ArchiveImportBatch
-	err := r.db.WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, id).First(&row).Error
+	err := r.scoped(ctx, tenantID, "batch").Where("tenant_id = ? AND id = ?", tenantID, id).First(&row).Error
 	return &row, err
 }
 func (r *smartArchiveRepository) UpdateBatch(ctx context.Context, row *types.ArchiveImportBatch) error {
@@ -341,7 +341,7 @@ func (r *smartArchiveRepository) CreateDocument(ctx context.Context, row *types.
 
 func (r *smartArchiveRepository) GetDocument(ctx context.Context, tenantID uint64, id string) (*types.ArchiveDocument, error) {
 	var row types.ArchiveDocument
-	if err := r.db.WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, id).First(&row).Error; err != nil {
+	if err := r.scoped(ctx, tenantID, "document").Where("tenant_id = ? AND id = ?", tenantID, id).First(&row).Error; err != nil {
 		return &row, err
 	}
 	return r.hydrateDocument(ctx, &row)
@@ -365,7 +365,7 @@ func (r *smartArchiveRepository) hydrateDocument(ctx context.Context, row *types
 
 func (r *smartArchiveRepository) ListDocuments(ctx context.Context, tenantID uint64, keyword string, includeArchived bool) ([]*types.ArchiveDocument, error) {
 	var rows []*types.ArchiveDocument
-	q := r.db.WithContext(ctx).Where("tenant_id = ? AND trashed_at IS NULL", tenantID)
+	q := r.scoped(ctx, tenantID, "document").Where("tenant_id = ? AND trashed_at IS NULL", tenantID)
 	if includeArchived {
 		q = q.Where("archived_at IS NOT NULL")
 	} else {
@@ -423,7 +423,7 @@ func (r *smartArchiveRepository) FindCustomer(ctx context.Context, tenantID uint
 }
 func (r *smartArchiveRepository) ListCustomers(ctx context.Context, tenantID uint64, keyword string) ([]*types.ArchiveCustomer, error) {
 	var rows []*types.ArchiveCustomer
-	q := r.db.WithContext(ctx).Where("tenant_id = ?", tenantID)
+	q := r.scoped(ctx, tenantID, "customer").Where("tenant_id = ?", tenantID)
 	if strings.TrimSpace(keyword) != "" {
 		like := "%" + strings.TrimSpace(keyword) + "%"
 		q = q.Where("name LIKE ? OR normalized LIKE ?", like, like)
@@ -439,7 +439,7 @@ func (r *smartArchiveRepository) CreateDocumentLink(ctx context.Context, row *ty
 }
 func (r *smartArchiveRepository) ListDocumentLinks(ctx context.Context, tenantID uint64, documentID string) ([]*types.ArchiveDocumentLink, error) {
 	var rows []*types.ArchiveDocumentLink
-	err := r.db.WithContext(ctx).Where("tenant_id = ? AND (from_document_id = ? OR to_document_id = ?)", tenantID, documentID, documentID).Order("created_at ASC").Find(&rows).Error
+	err := r.scoped(ctx, tenantID, "link").Where("tenant_id = ? AND (from_document_id = ? OR to_document_id = ?)", tenantID, documentID, documentID).Order("created_at ASC").Find(&rows).Error
 	return rows, err
 }
 
@@ -482,7 +482,7 @@ func (r *smartArchiveRepository) ReplaceEvidence(ctx context.Context, tenantID u
 }
 func (r *smartArchiveRepository) ListEvidence(ctx context.Context, tenantID uint64, documentID string) ([]*types.ArchiveFieldEvidence, error) {
 	var rows []*types.ArchiveFieldEvidence
-	err := r.db.WithContext(ctx).Where("tenant_id = ? AND document_id = ?", tenantID, documentID).Order("created_at ASC").Find(&rows).Error
+	err := r.scoped(ctx, tenantID, "related").Where("tenant_id = ? AND document_id = ?", tenantID, documentID).Order("created_at ASC").Find(&rows).Error
 	return rows, err
 }
 
@@ -492,7 +492,7 @@ func (r *smartArchiveRepository) CreateReminder(ctx context.Context, row *types.
 
 func (r *smartArchiveRepository) ListReminderCandidates(ctx context.Context, tenantID uint64, status string) ([]*types.ArchiveReminderCandidate, error) {
 	var rows []*types.ArchiveReminderCandidate
-	q := r.db.WithContext(ctx).Where("tenant_id = ?", tenantID)
+	q := r.scoped(ctx, tenantID, "related").Where("tenant_id = ?", tenantID)
 	if status != "" {
 		q = q.Where("status = ?", status)
 	}
@@ -516,7 +516,7 @@ func (r *smartArchiveRepository) ListReminderCandidates(ctx context.Context, ten
 
 func (r *smartArchiveRepository) GetReminderCandidate(ctx context.Context, tenantID uint64, id string) (*types.ArchiveReminderCandidate, error) {
 	var row types.ArchiveReminderCandidate
-	if err := r.db.WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, id).First(&row).Error; err != nil {
+	if err := r.scoped(ctx, tenantID, "related").Where("tenant_id = ? AND id = ?", tenantID, id).First(&row).Error; err != nil {
 		return &row, err
 	}
 	rows, err := r.ListReminderCandidates(ctx, tenantID, "")
@@ -551,7 +551,7 @@ func (r *smartArchiveRepository) UpdateReminderCandidate(ctx context.Context, ro
 // safe: once another request has acted on the candidate, this operation no
 // longer reports success.
 func (r *smartArchiveRepository) IgnoreReminderCandidate(ctx context.Context, tenantID uint64, id string) error {
-	result := r.db.WithContext(ctx).
+	result := r.scoped(ctx, tenantID, "related").
 		Model(&types.ArchiveReminderCandidate{}).
 		Where("tenant_id = ? AND id = ? AND status = ?", tenantID, id, types.ArchiveReminderCandidatePending).
 		Updates(map[string]any{"status": types.ArchiveReminderCandidateIgnored, "updated_at": time.Now()})
@@ -586,12 +586,12 @@ func (r *smartArchiveRepository) CreateReminderFromCandidate(ctx context.Context
 }
 func (r *smartArchiveRepository) GetReminder(ctx context.Context, tenantID uint64, id string) (*types.ArchiveReminder, error) {
 	var row types.ArchiveReminder
-	err := r.db.WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, id).First(&row).Error
+	err := r.scoped(ctx, tenantID, "related").Where("tenant_id = ? AND id = ?", tenantID, id).First(&row).Error
 	return &row, err
 }
 func (r *smartArchiveRepository) ListReminders(ctx context.Context, tenantID uint64, status string) ([]*types.ArchiveReminder, error) {
 	var rows []*types.ArchiveReminder
-	q := r.db.WithContext(ctx).Where("tenant_id = ?", tenantID)
+	q := r.scoped(ctx, tenantID, "related").Where("tenant_id = ?", tenantID)
 	if status != "" {
 		q = q.Where("status = ?", status)
 	}
@@ -601,6 +601,9 @@ func (r *smartArchiveRepository) UpdateReminder(ctx context.Context, row *types.
 	return r.db.WithContext(ctx).Save(row).Error
 }
 func (r *smartArchiveRepository) DeleteReminder(ctx context.Context, tenantID uint64, id string) error {
+	if _, err := r.GetReminder(ctx, tenantID, id); err != nil {
+		return err
+	}
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Notifications and occurrences are delivery artifacts of the reminder,
 		// not independent history once the reminder itself is deleted. Remove
@@ -927,7 +930,7 @@ func (r *smartArchiveRepository) CreateNotification(ctx context.Context, row *ty
 }
 func (r *smartArchiveRepository) ListNotifications(ctx context.Context, tenantID uint64, userID string, unread bool) ([]*types.ArchiveNotification, error) {
 	var rows []*types.ArchiveNotification
-	q := r.db.WithContext(ctx).Where("tenant_id = ? AND user_id = ?", tenantID, userID)
+	q := r.scoped(ctx, tenantID, "notification").Where("tenant_id = ? AND user_id = ?", tenantID, userID)
 	if unread {
 		q = q.Where("read_at IS NULL")
 	}
@@ -966,7 +969,7 @@ func (r *smartArchiveRepository) Search(ctx context.Context, tenantID uint64, re
 	if req == nil {
 		req = &types.ArchiveSearchRequest{}
 	}
-	q := r.db.WithContext(ctx).Model(&types.ArchiveDocument{}).Where("archive_documents.tenant_id = ? AND archive_documents.trashed_at IS NULL", tenantID)
+	q := r.scoped(ctx, tenantID, "document").Model(&types.ArchiveDocument{}).Where("archive_documents.tenant_id = ? AND archive_documents.trashed_at IS NULL", tenantID)
 	if req.Filters.DocumentType != "" {
 		q = q.Where("document_type = ?", req.Filters.DocumentType)
 	}
