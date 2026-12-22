@@ -106,7 +106,8 @@ func (h *SmartArchiveHandler) Folder(c *gin.Context) {
 	}
 	a := types.CurrentArchiveScope(c.Request.Context())
 	var f types.ArchiveFolder
-	if c.ShouldBindJSON(&f) != nil || strings.TrimSpace(f.Name) == "" || strings.ContainsAny(f.Name, "/\\") || f.Name == ".." || !slices.Contains(a.Allowed, f.ParentID) {
+	id := c.Param("id")
+	if c.ShouldBindJSON(&f) != nil || strings.TrimSpace(f.Name) == "" || strings.ContainsAny(f.Name, "/\\") || f.Name == ".." || (id == "" && !slices.Contains(a.Allowed, f.ParentID)) {
 		archiveStop(c, 400, "invalid folder")
 		return
 	}
@@ -128,7 +129,7 @@ func (h *SmartArchiveHandler) Folder(c *gin.Context) {
 	f.TenantID = t
 	f.CreatedBy = u
 	db := h.db.WithContext(c.Request.Context())
-	if id := c.Param("id"); id != "" {
+	if id != "" {
 		if !slices.Contains(a.Allowed, id) {
 			archiveStop(c, 403, "folder unavailable")
 			return

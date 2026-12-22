@@ -40,6 +40,7 @@ func TestArchiveWorkspacePermissionsAndMirrorRevocation(t *testing.T) {
 		c.Status(200)
 	})
 	r.GET("/workspace", h.Authorize, h.Workspace)
+	r.PUT("/folders/:id", h.Authorize, h.Folder)
 	r.POST("/templates", h.Authorize, h.Template)
 	r.PUT("/access", h.Access)
 	call := func(user, method, path, body string) *httptest.ResponseRecorder {
@@ -60,6 +61,7 @@ func TestArchiveWorkspacePermissionsAndMirrorRevocation(t *testing.T) {
 		require.Contains(t, w.Body.String(), `"version":`+v)
 	}
 	require.NoError(t, db.Model(&types.ArchiveFolder{}).Where("id = ?", "folder").Update("members", `{"editor":"edit"}`).Error)
+	require.Equal(t, 200, call("editor", "PUT", "/folders/folder", `{"name":"Project Renamed","parent_id":"inaccessible-parent","members":"{\"editor\":\"edit\"}"}`).Code)
 	require.Equal(t, 403, call("viewer", "GET", "/kb", "").Code)
 	require.Equal(t, 403, call("viewer", "GET", "/workspace?folder_id=folder", "").Code)
 	require.Equal(t, 200, call("editor", "PUT", "/access", `{"enabled":false}`).Code)

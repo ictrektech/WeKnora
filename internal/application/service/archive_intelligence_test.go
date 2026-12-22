@@ -2,9 +2,11 @@ package service
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/Tencent/WeKnora/internal/models/chat"
+	"github.com/Tencent/WeKnora/internal/models/rerank"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/stretchr/testify/require"
@@ -61,4 +63,27 @@ func TestArchiveTemplateVersionAndEvidence(t *testing.T) {
 	require.Equal(t, "new", doc.TemplateID)
 	_, err := svc.ArchiveAnswer(context.Background(), 1, "ask", "test", nil)
 	require.ErrorIs(t, err, ErrArchiveNotFound)
+}
+
+type archiveRerankFailRepo struct{ interfaces.ArchiveRepository }
+
+func (archiveRerankFailRepo) GetSettings(context.Context, uint64) (*types.ArchiveSettings, error) {
+	return &types.ArchiveSettings{ManagedKnowledgeBaseID: "kb", AssistantModelID: "active", RerankModelID: "broken-rerank"}, nil
+}
+
+type archiveRerankFailModels struct{ archiveTestModels }
+
+func (archiveRerankFailModels) GetRerankModel(context.Context, string) (rerank.Reranker, error) {
+	return nil, errors.New("rerank unavailable")
+}
+
+func TestArchiveAnswerFallsBackWhenRerankFails(t *testing.T) {
+	svc := smartArchiveService{
+		repo:   archiveRerankFailRepo{},
+		models: archiveRerankFailModels{archiveTestModels{response: "ok [1]"}},
+	}
+	docs := []*types.ArchiveDocument{{ID: "d1", Title: "Contract", ExtractedText: "amount 100"}}
+	ans, err := svc.ArchiveAnswer(context.Background(), 1, "ask", "amount", docs)
+	require.NoError(t, err)
+	require.Equal(t, "ok [1]", ans)
 }

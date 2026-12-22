@@ -157,23 +157,19 @@ func (s *smartArchiveService) ArchiveAnswer(ctx context.Context, t uint64, mode,
 	for i, d := range docs {
 		parts = append(parts, fmt.Sprintf("[%d] %s | %s | %s | %s", i+1, d.Title, d.BusinessStatus, d.ExtractedFields, archiveRelevantText(d.ExtractedText, question, min(12000, max(160, 22000/len(docs))))))
 	}
-	if settings.RerankModelID != "" {
-		model, e := s.models.GetRerankModel(ctx, settings.RerankModelID)
-		if e != nil {
-			return "", e
-		}
-		ranked, e := model.Rerank(ctx, question, parts)
-		if e != nil {
-			return "", e
-		}
-		ordered := []string{}
-		for _, v := range ranked {
-			if v.Index >= 0 && v.Index < len(parts) {
-				ordered = append(ordered, parts[v.Index])
+	if settings.RerankModelID != "" && s.models != nil {
+		if model, e := s.models.GetRerankModel(ctx, settings.RerankModelID); e == nil && model != nil {
+			if ranked, e := model.Rerank(ctx, question, parts); e == nil {
+				ordered := []string{}
+				for _, v := range ranked {
+					if v.Index >= 0 && v.Index < len(parts) {
+						ordered = append(ordered, parts[v.Index])
+					}
+				}
+				if len(ordered) > 0 {
+					parts = ordered
+				}
 			}
-		}
-		if len(ordered) > 0 {
-			parts = ordered
 		}
 	}
 	contextText := strings.Join(parts, "\n")
