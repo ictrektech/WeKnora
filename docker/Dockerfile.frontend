@@ -18,11 +18,15 @@ COPY docs/api /docs/api
 COPY docs/swagger.json /docs/swagger.json
 COPY ictrek.app/docs/api/ /ictrek.app/docs/api/
 COPY website-docs/04-api /website-docs/04-api
-RUN npm run build
+RUN npm run build && sh static-assets.sh normalize dist
 
 FROM nginx:stable-alpine
 
 COPY --from=builder /app/dist /usr/share/nginx/html
+COPY --chmod=0644 frontend/static-assets.sh /usr/local/bin/static-assets.sh
+USER nginx
+RUN sh /usr/local/bin/static-assets.sh check /usr/share/nginx/html
+USER root
 COPY frontend/nginx.conf /etc/nginx/templates/default.conf.template
 # nginx.conf references the HTTP-context log format declared here. Keep this
 # release Dockerfile in sync with frontend/Dockerfile so the generated server

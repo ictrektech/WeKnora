@@ -57,7 +57,7 @@ ARG VITE_FRONTEND_COMMIT=unknown
 ENV VITE_FRONTEND_COMMIT=${VITE_FRONTEND_COMMIT}
 ARG VITE_BASE_PATH=/
 ENV VITE_BASE_PATH=${VITE_BASE_PATH}
-RUN npm run build
+RUN npm run build && sh static-assets.sh normalize dist
 
 # ---------------------------------------------------------------------------
 # Stage 2: nginx runtime
@@ -70,6 +70,10 @@ RUN npm run build
 FROM nginx:1.30.3-alpine@sha256:0d3b80406a13a767339fbe2f41406d6c7da727ab89cf8fae399e81f780f814d1
 
 COPY --from=builder /frontend/dist /usr/share/nginx/html
+COPY --chmod=0644 frontend/static-assets.sh /usr/local/bin/static-assets.sh
+USER nginx
+RUN sh /usr/local/bin/static-assets.sh check /usr/share/nginx/html
+USER root
 
 COPY frontend/nginx.conf /etc/nginx/templates/default.conf.template
 

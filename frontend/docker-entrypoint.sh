@@ -35,7 +35,7 @@ if [ "$SKILL_MB" -gt 512 ] 2>/dev/null; then
   SKILL_MB=512
 fi
 
-cat > /usr/share/nginx/html/config.js << EOF
+cat > /usr/share/nginx/html/config.js << EOF || exit 1
 window.__RUNTIME_CONFIG__ = {
   MAX_FILE_SIZE_MB: ${FILE_MB},
   MAX_SKILL_BUNDLE_SIZE_MB: ${SKILL_MB},
@@ -44,6 +44,7 @@ window.__RUNTIME_CONFIG__ = {
   MCP_BASE_URL: "${RUNTIME_MCP_BASE_URL}"
 };
 EOF
+chmod 0644 /usr/share/nginx/html/config.js || exit 1
 
 # 处理 nginx 配置。
 # 两个上限分开注入：全站保持知识库的 MAX_FILE_SIZE，只有技能 zip 上传的两条
