@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import { useArchiveAccess } from '@/stores/archiveAccess'
+import { useArchiveNav } from '@/stores/archiveNav'
 import { listMembers, type TenantMember } from '@/api/tenant/members'
 import * as a from '@/api/smart-archive'
 import * as api from './client'
@@ -15,7 +16,8 @@ const { locale, t } = useI18n()
 const l = (zh: string, en: string) => (locale.value.startsWith('zh') ? zh : en)
 const router = useRouter(),
   auth = useAuthStore(),
-  access = useArchiveAccess()
+  access = useArchiveAccess(),
+  archiveNav = useArchiveNav()
 const admin = computed(() => auth.hasRole('admin'))
 const edit = computed(() => auth.hasRole('contributor'))
 const tab = ref('home'),
@@ -433,7 +435,37 @@ watch(
     void router.replace('/platform/knowledge-bases')
   },
 )
+const navHandlers = {
+  navigate: (id: string, folder = '*') => {
+    if (id === 'ask') ask()
+    else go(id, folder)
+  },
+  createFolder: () => void createFolder(),
+  configureFolder: (f: api.Folder) => configure(f),
+}
+watchEffect(() => {
+  archiveNav.sync({
+    tab: tab.value,
+    dir: dir.value,
+    items: nav.value.map(([id, icon, label]) => ({
+      id,
+      icon,
+      label,
+      badge: id === 'review' ? review.value.length : id === 'tasks' ? candidates.value.length : undefined,
+    })),
+    folders: folders.value.map((f) => ({ id: f.id, path: api.folderPath(f, folders.value), raw: f })),
+    canCreateFolder: canWrite(target.value),
+    canConfigureFolder: admin.value,
+    labels: {
+      folders: l('我的文件夹', 'Folders'),
+      newFolder: l('新建文件夹', 'New folder'),
+      defaultFolder: l('默认文件夹', 'Default folder'),
+      memberAccess: l('成员权限', 'Member access'),
+    },
+  })
+})
 onMounted(async () => {
+  archiveNav.bind(navHandlers)
   try {
     views.value = JSON.parse(localStorage.getItem(storageKey.value) || '{}')
   } catch {
@@ -460,37 +492,14 @@ onMounted(async () => {
   }, 4000)
 })
 onUnmounted(() => {
+  archiveNav.unbind(navHandlers)
+  archiveNav.reset()
   generation++
   clearInterval(timer)
 })
 </script>
 <template>
   <div class="archive" @dragover.prevent @drop.prevent="upload($event.dataTransfer?.files || null)">
-    <aside>
-      <h2>{{ t('smartArchive.title') }}</h2>
-      <button
-        v-for="n in nav"
-        :key="n[0]"
-        :class="{ active: tab === n[0] && dir === '*' }"
-        @click="n[0] === 'ask' ? ask() : go(n[0])"
-      >
-        <t-icon :name="n[1]" />{{ n[2] }}<b v-if="n[0] === 'review'">{{ review.length }}</b
-        ><b v-if="n[0] === 'tasks'">{{ candidates.length }}</b>
-      </button>
-      <header>
-        <h4>{{ l('我的文件夹', 'Folders') }}</h4>
-        <button v-if="canWrite(target)" @click="createFolder">＋</button>
-      </header>
-      <button :class="{ active: dir === '' }" @click="go('docs', '')">
-        {{ l('默认文件夹', 'Default folder') }}
-      </button>
-      <div v-for="f in folders" :key="f.id" class="folder">
-        <button :class="{ active: dir === f.id }" @click="go('docs', f.id)">
-          {{ api.folderPath(f, folders) }}
-        </button>
-        <button v-if="admin" :title="l('成员权限', 'Member access')" @click="configure(f)">⚙</button>
-      </div>
-    </aside>
     <main>
       <header>
         <h2>{{ folders.find((f) => f.id === dir)?.name || nav.find((n) => n[0] === tab)?.[2] }}</h2>
@@ -806,14 +815,6 @@ onUnmounted(() => {
   color: var(--td-text-color-primary);
   background: var(--bg);
   font-size: 14px;
-  aside {
-    width: 200px;
-    flex: none;
-    border-right: 1px solid var(--line);
-    padding: 20px 12px;
-    overflow: auto;
-    background: var(--td-bg-color-container-hover);
-  }
   main,
   .panes section {
     flex: 1;
@@ -913,7 +914,6 @@ onUnmounted(() => {
       color: white;
     }
   }
-  aside button,
   .record,
   th button,
   td button {
@@ -924,12 +924,10 @@ onUnmounted(() => {
     border: none;
     background: transparent;
   }
-  aside > button,
   .record {
     width: 100%;
     padding: 10px;
   }
-  aside b,
   .record small {
     margin-left: auto;
   }
@@ -1026,9 +1024,6 @@ onUnmounted(() => {
     overflow-wrap: anywhere;
   }
   @media (max-width: 900px) {
-    aside {
-      width: 145px;
-    }
     .panes {
       flex-direction: column;
     }

@@ -178,6 +178,59 @@
                     </div>
                 </div>
             </template>
+            <template v-else-if="isSmartArchivePanel">
+                <!-- 智能档案使用与法律/专利工作台一致的页面级 drill-down：替换主导航和会话列表。 -->
+                <div class="legal-panel" :class="{ 'legal-panel--collapsed': uiStore.sidebarCollapsed }" data-testid="archive-drilldown-panel">
+                    <button type="button" class="legal-panel-back" :aria-label="t('legalWorkspace.backToPlatform')" @click="returnToMainNavigation">
+                        <TIcon name="chevron-left" size="16px" aria-hidden="true" />
+                        <span v-if="!uiStore.sidebarCollapsed">{{ t('legalWorkspace.backToPlatform') }}</span>
+                    </button>
+                    <div v-if="!uiStore.sidebarCollapsed" class="legal-panel-heading">
+                        <div class="legal-panel-heading-icon">
+                            <TIcon name="folder-open" size="18px" aria-hidden="true" />
+                        </div>
+                        <span>{{ t('smartArchive.title') }}</span>
+                    </div>
+                    <t-tooltip v-for="item in archiveNav.items" :key="item.id" :content="item.label" placement="right" :disabled="!uiStore.sidebarCollapsed">
+                        <button type="button" class="legal-panel-item"
+                            :class="{ 'legal-panel-item--active': archiveNav.tab === item.id && archiveNav.dir === '*' }"
+                            :aria-label="item.label" @click="archiveNav.navigate(item.id)">
+                            <span class="legal-panel-item-icon"><TIcon :name="item.icon" size="18px" aria-hidden="true" /></span>
+                            <span v-if="!uiStore.sidebarCollapsed" class="legal-panel-item-label">{{ item.label }}</span>
+                            <span v-if="!uiStore.sidebarCollapsed && item.badge" class="archive-panel-badge">{{ item.badge }}</span>
+                        </button>
+                    </t-tooltip>
+                    <div v-if="!uiStore.sidebarCollapsed" class="legal-panel-sessions archive-panel-folders" data-testid="archive-folder-list">
+                        <div class="archive-panel-folders-header">
+                            <span class="legal-panel-sessions__label">{{ archiveNav.labels.folders }}</span>
+                            <button v-if="archiveNav.canCreateFolder" type="button" class="archive-panel-icon-btn"
+                                :title="archiveNav.labels.newFolder" :aria-label="archiveNav.labels.newFolder"
+                                @click="archiveNav.createFolder()">
+                                <TIcon name="add" size="14px" aria-hidden="true" />
+                            </button>
+                        </div>
+                        <button type="button" class="legal-panel-item archive-panel-folder-btn"
+                            :class="{ 'legal-panel-item--active': archiveNav.dir === '' }"
+                            @click="archiveNav.navigate('docs', '')">
+                            <span class="legal-panel-item-icon"><TIcon name="folder" size="16px" aria-hidden="true" /></span>
+                            <span class="legal-panel-item-label">{{ archiveNav.labels.defaultFolder }}</span>
+                        </button>
+                        <div v-for="folder in archiveNav.folders" :key="folder.id" class="archive-panel-folder-row">
+                            <button type="button" class="legal-panel-item archive-panel-folder-btn"
+                                :class="{ 'legal-panel-item--active': archiveNav.dir === folder.id }"
+                                @click="archiveNav.navigate('docs', folder.id)">
+                                <span class="legal-panel-item-icon"><TIcon name="folder" size="16px" aria-hidden="true" /></span>
+                                <span class="legal-panel-item-label">{{ folder.path }}</span>
+                            </button>
+                            <button v-if="archiveNav.canConfigureFolder" type="button" class="archive-panel-icon-btn"
+                                :title="archiveNav.labels.memberAccess" :aria-label="archiveNav.labels.memberAccess"
+                                @click="archiveNav.configureFolder(folder.raw)">
+                                <TIcon name="setting" size="14px" aria-hidden="true" />
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </template>
             <template v-else>
             <!-- 全局搜索入口：点击打开命令面板（⌘K）。展开态移至顶部 logo_row 的图标按钮；
                  折叠态在此处保留为图标项 + 深色 tooltip。 -->
@@ -402,6 +455,7 @@ import { isPatentMode, isPatentRoute, routeWorkspaceMode, workspaceHome, workspa
 import { usePatentWorkspaceStore } from '@/stores/patentWorkspace';
 import { listPatentExamples } from '@/api/patent-examples';
 import { useArchiveAccess } from '@/stores/archiveAccess'
+import { useArchiveNav } from '@/stores/archiveNav'
 import { useLegalWorkspaceStore } from '@/stores/legalWorkspace';
 import { TOOLBOX_ITEMS, canAccessToolboxSection } from '@/config/toolbox';
 import BrowserIcon from '@/components/icons/BrowserIcon.vue';
@@ -461,6 +515,7 @@ let sessionActivityTimer: ReturnType<typeof setInterval> | undefined;
 const authStore = useAuthStore();
 const deploymentCapabilities = useDeploymentCapabilitiesStore();
 const archiveAccess = useArchiveAccess();
+const archiveNav = useArchiveNav();
 let archiveNotificationTimer: number | undefined
 onMounted(() => { archiveNotificationTimer = window.setInterval(() => void archiveAccess.notify(), 60000) })
 onUnmounted(() => window.clearInterval(archiveNotificationTimer))
@@ -643,6 +698,7 @@ const isContractReviewRoute = computed<boolean>(() =>
     route.name === LEGAL_CONTRACT_REVIEW_ROUTE || route.name === LEGAL_CONTRACT_REVIEW_DETAIL_ROUTE,
 );
 const isSmartArchiveRoute = computed<boolean>(() => route.name === LEGAL_SMART_ARCHIVE_ROUTE);
+const isSmartArchivePanel = computed<boolean>(() => isSmartArchiveRoute.value);
 const isLegalAssistantRoute = computed<boolean>(() => isLegalAssistantRouteName(route.name));
 const legalAssistantSessions = computed(() => {
     const chatMenu = (menuArr.value as unknown as MenuItem[]).find((item) => item.path === 'creatChat');
@@ -1835,6 +1891,55 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
     }
 
     .patent-example-sessions { user-select: none; }
+    .archive-panel-badge {
+        margin-left: auto;
+        min-width: 18px;
+        height: 18px;
+        padding: 0 6px;
+        border-radius: 9px;
+        background: var(--td-brand-color-light);
+        color: var(--td-brand-color);
+        font-size: 11px;
+        font-weight: 600;
+        line-height: 18px;
+        text-align: center;
+        flex-shrink: 0;
+    }
+    .archive-panel-folders-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding-right: 4px;
+    }
+    .archive-panel-folder-row {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+        min-width: 0;
+    }
+    .archive-panel-folder-btn {
+        flex: 1;
+        min-width: 0;
+        min-height: 34px;
+    }
+    .archive-panel-icon-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 24px;
+        height: 24px;
+        flex: none;
+        border: none;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--td-text-color-secondary);
+        cursor: pointer;
+
+        &:hover {
+            background: var(--td-bg-color-container-hover);
+            color: var(--td-text-color-primary);
+        }
+    }
     .patent-example-status {
         margin: 0;
         padding: 4px 12px;
