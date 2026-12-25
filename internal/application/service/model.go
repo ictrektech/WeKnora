@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
@@ -29,6 +30,7 @@ var ErrModelNotFound = errors.New("model not found")
 
 // modelService implements the model service interface
 type modelService struct {
+	downloads       sync.Map // modelDownloadKey -> context.CancelFunc
 	governance      *modelgov.Service
 	repo            interfaces.ModelRepository
 	kbRepo          interfaces.KnowledgeBaseRepository
@@ -135,7 +137,8 @@ func (s *modelService) CreateModel(ctx context.Context, model *types.Model) erro
 	logger.Infof(ctx, "Creating model: %s, type: %s, source: %s", model.Name, model.Type, model.Source)
 
 	// Handle remote models (e.g., OpenAI, Azure)
-	if model.Source == types.ModelSourceRemote {
+	// Provider-specific API sources (openai, aliyun, etc.) are not Ollama.
+	if model.Source != types.ModelSourceLocal {
 		logger.Info(ctx, "Remote model detected, setting status to active")
 		model.Status = types.ModelStatusActive
 
@@ -250,23 +253,55 @@ func (s *modelService) CopyModel(ctx context.Context, sourceID, displayName stri
 	return model, nil
 }
 
+type modelDownloadKey struct {
+	tenant uint64
+	id     string
+}
+
+// CancelModelDownload is called only after the deletion commits. A rejected
+// deletion must leave the pull running. Never remove shared Ollama weights.
+func (s *modelService) CancelModelDownload(ctx context.Context, id string) {
+	key := modelDownloadKey{types.MustTenantIDFromContext(ctx), id}
+	if cancel, ok := s.downloads.LoadAndDelete(key); ok {
+		cancel.(context.CancelFunc)()
+	}
+}
+
 func (s *modelService) downloadModelAsync(ctx context.Context, model *types.Model) {
-	logger.Infof(ctx, "Starting background download for model: %s", model.Name)
-	newCtx := logger.CloneContext(ctx)
+	s.startDownload(ctx, model, s.ollamaService.PullModel)
+}
+
+func (s *modelService) startDownload(ctx context.Context, model *types.Model, pull func(context.Context, string) error) {
+	// The request may still be serializing model. Do not mutate it from the worker.
+	key, name := modelDownloadKey{model.TenantID, model.ID}, model.Name
+	worker, cancel := context.WithCancel(logger.CloneContext(ctx))
+	s.downloads.Store(key, cancel)
 	go func() {
-		logger.Info(newCtx, "Background download started")
-		err := s.ollamaService.PullModel(newCtx, model.Name)
+		defer cancel()
+		defer s.downloads.Delete(key)
+		// Deletion can race with registration after the initial insert.
+		current, err := s.repo.GetByID(worker, key.tenant, key.id)
 		if err != nil {
-			logger.ErrorWithFields(newCtx, err, map[string]interface{}{
-				"model_name": model.Name,
-			})
-			model.Status = types.ModelStatusDownloadFailed
-		} else {
-			logger.Infof(newCtx, "Model download completed successfully: %s", model.Name)
-			model.Status = types.ModelStatusActive
+			if worker.Err() == nil {
+				logger.ErrorWithFields(worker, err, map[string]interface{}{"model_id": key.id})
+			}
+			return
 		}
-		logger.Infof(newCtx, "Updating model status to: %s", model.Status)
-		s.repo.Update(newCtx, model)
+		if current == nil || current.Source != types.ModelSourceLocal || current.Status != types.ModelStatusDownloading || current.Name != name || worker.Err() != nil {
+			return
+		}
+		err = pull(worker, name)
+		if worker.Err() != nil {
+			return
+		}
+		status := types.ModelStatusActive
+		if err != nil {
+			logger.ErrorWithFields(worker, err, map[string]interface{}{"model_id": key.id})
+			status = types.ModelStatusDownloadFailed
+		}
+		if err := s.repo.FinishDownload(worker, key.tenant, key.id, name, status); err != nil && worker.Err() == nil {
+			logger.ErrorWithFields(worker, err, map[string]interface{}{"model_id": key.id})
+		}
 	}()
 }
 
@@ -282,9 +317,8 @@ func cloneModelParameters(params types.ModelParameters) (types.ModelParameters, 
 	return cloned, nil
 }
 
-// GetModelByID retrieves a model by its ID
-// Returns an error if the model is not found or is in a non-active state
-func (s *modelService) GetModelByID(ctx context.Context, id string) (*types.Model, error) {
+// GetModelForManagement preserves tenant and owner visibility without requiring inference readiness.
+func (s *modelService) GetModelForManagement(ctx context.Context, id string) (*types.Model, error) {
 	// Check if ID is empty
 	if id == "" {
 		logger.Error(ctx, "Model ID is empty")
@@ -307,6 +341,15 @@ func (s *modelService) GetModelByID(ctx context.Context, id string) (*types.Mode
 	if model == nil {
 		logger.Error(ctx, "Model not found")
 		return nil, ErrModelNotFound
+	}
+	return model, nil
+}
+
+// GetModelByID is the runtime lookup. Only ready models may be used for inference.
+func (s *modelService) GetModelByID(ctx context.Context, id string) (*types.Model, error) {
+	model, err := s.GetModelForManagement(ctx, id)
+	if err != nil {
+		return nil, err
 	}
 	if err := s.applyMyDesensitization(ctx, model); err != nil {
 		return nil, err
@@ -416,6 +459,11 @@ func (s *modelService) UpdateModel(ctx context.Context, model *types.Model) erro
 			logger.Warnf(ctx, "SystemAdmin without workspace admin role attempted to update tenant model: %s", model.ID)
 			return apperrors.NewForbiddenError("only workspace administrators can update workspace models")
 		}
+	}
+
+	// A changed API endpoint cannot inherit a previous local pull state.
+	if model.Source != types.ModelSourceLocal && (model.Status == types.ModelStatusDownloading || model.Status == types.ModelStatusDownloadFailed) {
+		model.Status = types.ModelStatusActive
 	}
 
 	// Update model in repository
@@ -587,6 +635,7 @@ func (s *modelService) DeleteModel(ctx context.Context, id string) error {
 		return err
 	}
 
+	s.CancelModelDownload(ctx, id)
 	logger.Infof(ctx, "Model deleted successfully: %s", id)
 	return nil
 }

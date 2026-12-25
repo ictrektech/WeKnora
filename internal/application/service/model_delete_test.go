@@ -493,3 +493,7 @@ func (
 ) {
 	panic("unexpected UpdateTenantProfile call")
 }
+
+func (s *stubModelRepoForDelete) FinishDownload(context.Context, uint64, string, string, types.ModelStatus) error {
+	return nil
+}

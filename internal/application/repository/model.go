@@ -77,6 +77,14 @@ func (r *modelRepository) Update(ctx context.Context, m *types.Model) error {
 	).Select("*").Updates(m).Error
 }
 
+// FinishDownload cannot resurrect a deleted row or overwrite concurrent configuration edits.
+func (r *modelRepository) FinishDownload(ctx context.Context, tenantID uint64, id, name string, status types.ModelStatus) error {
+	return r.db.WithContext(ctx).Model(&types.Model{}).
+		Where("tenant_id = ? AND id = ? AND name = ?", tenantID, id, name).
+		Where("source = ? AND status = ?", types.ModelSourceLocal, types.ModelStatusDownloading).
+		Update("status", status).Error
+}
+
 // Delete deletes a model
 func (r *modelRepository) Delete(ctx context.Context, tenantID uint64, id string) error {
 	return r.db.WithContext(ctx).Where(

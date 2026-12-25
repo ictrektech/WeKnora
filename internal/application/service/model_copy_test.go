@@ -184,3 +184,7 @@ func TestSharedEmbeddingLooksUpOwnerCredentials(t *testing.T) {
 	require.Equal(t, uint64(1), tenant.tenant)
 	require.Equal(t, uint64(2), tenant.caller)
 }
+
+func (s *stubCopyModelRepo) FinishDownload(context.Context, uint64, string, string, types.ModelStatus) error {
+	return nil
+}

@@ -45,6 +45,8 @@ func RegisterModelRoutes(
 		models.PATCH("/:id", g.Viewer(), handler.PatchModel)
 		// 删除模型 — Admin+
 		models.DELETE("/:id", g.Viewer(), handler.DeleteModel)
+		models.GET("/:id/usages", g.Admin(), handler.ModelUsages)
+		models.POST("/:id/replace", g.Admin(), handler.ReplaceModelUsages)
 		// Per-field credential subresource (see internal/handler/model_credentials.go) — Admin+
 		models.PUT("/:id/credentials", g.Viewer(), credHandler.Put)
 		models.DELETE("/:id/credentials/:field", g.Viewer(), credHandler.DeleteField)

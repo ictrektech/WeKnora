@@ -1,8 +1,14 @@
 # HybRAG VOS 应用说明
 
+[模型引用与批量替换](docs/api/model-usage.md) · [Model references and bulk replacement](docs/api/model-usage.en.md)
+
 在 VOS「语音转写」中将校对稿和录音导入 HybRAG，支持历史记录多选、失败重试、重复检测和确认更新。点击问答引用的时间范围即可回听。 [使用说明与 API](docs/api/voice-import.md)
 
 In VOS, select a reviewed transcript or several history entries in Speech transcription to import recordings and captions into HybRAG. Retry failed items, confirm edits and play cited excerpts in answers. [Workflow and API](docs/api/voice-import.en.md)
+
+未就绪模型也可从模型卡片删除，仍有引用时先替换。仅本地模型需要下载。
+
+Model cards allow deletion before readiness once references are cleared. Only local models require downloads.
 
 ## 断网冷启动 / Offline startup
 

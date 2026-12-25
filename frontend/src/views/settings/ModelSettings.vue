@@ -128,6 +128,15 @@
                   {{ $t('modelSettings.status.unavailable') }}
                 </t-tag>
                 <t-tag
+                  v-else-if="model.source !== 'local' && ['downloading', 'download_failed'].includes(model.status)"
+                  size="small"
+                  theme="warning"
+                  variant="light"
+                  class="model-card__status-tag"
+                >
+                  {{ $t('modelSettings.usage.invalidStatus') }}
+                </t-tag>
+                <t-tag
                   v-else-if="model.status === 'downloading'"
                   size="small"
                   theme="primary"
@@ -149,7 +158,7 @@
                   :aria-label="$t('modelSettings.builtinTag')">
                   <t-icon :name="authStore.isSystemAdmin ? 'edit-1' : 'lock-on'" />
                 </span>
-                <div v-if="canManageModel(model)" class="model-card__actions" @click.stop>
+                <div v-if="canManageModel(model) || authStore.hasRole('admin')" class="model-card__actions" @click.stop>
                   <t-dropdown :options="getModelOptions(model._modelType, model)" placement="bottom-right" attach="body"
                     trigger="click"
                     @click="(data: any) => handleMenuAction({ value: data.value }, model._modelType, model)">
@@ -240,15 +249,32 @@
 
     <t-dialog
       v-model:visible="showUsageDialog"
-      :header="$t('modelSettings.usage.title')"
+      :header="$t('modelSettings.usage.manage')"
+      :close-on-overlay-click="false"
+      :close-on-esc-keydown="!replacing"
+      :close-btn="!replacing"
       :footer="false"
-      width="680px"
+      width="min(680px, 94vw)"
       destroy-on-close
     >
       <div v-if="usageConflict" class="model-usage-dialog">
         <p class="model-usage-dialog__description">
-          {{ $t('modelSettings.usage.description', { name: usageConflictModelName }) }}
+          <strong>{{ usageConflictModelName }}</strong>
+          · {{ $t(!usageRows.length && !hiddenReferences ? 'modelSettings.usage.empty' : canReplace ? 'modelSettings.usage.hint' :
+            usageSource?.type === 'Embedding' ? 'modelSettings.usage.embedding' : 'modelSettings.usage.readOnly') }}
         </p>
+        <p v-if="hiddenReferences" class="model-usage-dialog__description">
+          {{ $t('modelSettings.usage.hidden') }}
+        </p>
+        <div v-if="canReplace" class="usage-controls">
+          <t-select v-model="targetId" filterable clearable :disabled="!!replacing" :options="targetOptions"
+            :placeholder="$t('modelSettings.usage.target')" />
+          <small v-if="!targetOptions.length">{{ $t('modelSettings.usage.noTarget') }}</small>
+          <t-checkbox :checked="allSelected" :indeterminate="selectedKeys.size > 0 && !allSelected"
+            :disabled="!!replacing" @change="(value: boolean) => selectedKeys = new Set(value ? usageRows : [])">
+            {{ $t('modelSettings.usage.selectAll', { count: selectedKeys.size, total: usageRows.length }) }}
+          </t-checkbox>
+        </div>
 
         <div class="model-usage-dialog__content">
           <section v-if="usageConflict.knowledge_bases.length" class="model-usage-group">
@@ -259,6 +285,9 @@
             </h3>
             <ul>
               <li v-for="resource in usageConflict.knowledge_bases" :key="resource.id">
+                <t-checkbox v-if="canReplace" :checked="selectedKeys.has('kb:' + resource.id)"
+                  :aria-label="resource.name || resource.id" :disabled="!!replacing"
+                  @change="(value: boolean) => toggleUsage('kb:' + resource.id, !!value)" />
                 <div class="model-usage-resource">
                   <strong>{{ resource.name || resource.id }}</strong>
                   <div class="model-usage-bindings">
@@ -299,6 +328,9 @@
             }) }}</h3>
             <ul>
               <li v-for="resource in usageConflict.agents" :key="resource.id">
+                <t-checkbox v-if="canReplace" :checked="selectedKeys.has('agent:' + resource.id)"
+                  :aria-label="resource.name || resource.id" :disabled="!!replacing"
+                  @change="(value: boolean) => toggleUsage('agent:' + resource.id, !!value)" />
                 <div class="model-usage-resource">
                   <strong>{{ resource.name || resource.id }}</strong>
                   <div class="model-usage-bindings">
@@ -336,6 +368,8 @@
           <section v-if="usageConflict.long_term_memory.bindings.length" class="model-usage-group">
             <h3>{{ $t('modelSettings.usage.longTermMemory') }}</h3>
             <div class="model-usage-memory">
+              <t-checkbox v-if="canReplace" :checked="selectedKeys.has('memory')" :disabled="!!replacing"
+                :aria-label="$t('modelSettings.usage.longTermMemory')" @change="(value: boolean) => toggleUsage('memory', !!value)" />
               <div class="model-usage-bindings">
                 <t-tag
                   v-for="(binding, index) in usageConflict.long_term_memory.bindings"
@@ -351,7 +385,21 @@
         </div>
 
         <div class="model-usage-dialog__actions">
-          <t-button @click="showUsageDialog = false">{{ $t('common.close') }}</t-button>
+          <t-button variant="outline" :disabled="!!replacing" @click="showUsageDialog = false">{{ $t('common.close') }}</t-button>
+          <template v-if="canReplace">
+            <t-button :disabled="!readyToReplace" :loading="replacing === 'keep'" @click="submitReplacement(false)">
+              {{ $t('modelSettings.usage.replace') }}
+            </t-button>
+            <t-popconfirm v-if="!usageSource?.is_builtin && !hiddenReferences" :disabled="!readyToReplace || !allSelected"
+              :content="$t('modelSettings.usage.confirm', { name: usageConflictModelName, count: selectedKeys.size,
+                target: targetOptions.find(o => o.value === targetId)?.label })"
+              :confirm-btn="{ theme: 'danger', content: $t('modelSettings.usage.remove') }"
+              @confirm="submitReplacement(true)">
+              <t-button theme="danger" :disabled="!readyToReplace || !allSelected" :loading="replacing === 'delete'">
+                {{ $t('modelSettings.usage.remove') }}
+              </t-button>
+            </t-popconfirm>
+          </template>
         </div>
       </div>
     </t-dialog>
@@ -359,7 +407,6 @@
     <!-- 模型编辑器抽屉 -->
     <ModelEditorDialog v-model:visible="showDialog" :model-type="currentModelType" :model-data="editingModel"
       :personal-only="personalOnlyMode"
-      :save-model="handleModelSave" />
       :draft="modelDraft" :save-model="handleModelSave" />
     <ModelDebugDrawer v-model:visible="showDebugDrawer" :models="allModels" />
   </div>
@@ -385,6 +432,7 @@ import {
   deleteModel as deleteModelAPI,
   getMyModelDesensitization,
   updateMyModelDesensitization,
+  listModelUsages, replaceModelUsages, usageKeys, selectUsages,
   ModelInUseError,
   modelUsageBindingI18nKey,
   modelUsageKnowledgeBaseSection,
@@ -475,6 +523,7 @@ const backendTypeToModelType: Record<string, ModelType> = {
 function convertToLegacyFormat(model: ModelConfig) {
   return {
     id: model.id!,
+    owner_user_id: model.owner_user_id,
     name: model.name,
     displayName: model.display_name || '',
     source: model.source,
@@ -916,6 +965,74 @@ const handleModelSave = async (modelData: any) => {
   }
 }
 
+const usageSource = ref<ModelConfig>()
+const targetId = ref('')
+const selectedKeys = ref(new Set<string>())
+const replacing = ref<'' | 'keep' | 'delete'>('')
+const usageRows = computed(() => usageConflict.value ? usageKeys(usageConflict.value) : [])
+const hiddenReferences = computed(() => !!usageConflict.value &&
+  usageConflict.value.knowledge_base_total > usageConflict.value.knowledge_bases.length)
+const allSelected = computed(() => selectedKeys.value.size === usageRows.value.length)
+const canReplace = computed(() => authStore.hasRole('admin') && usageRows.value.length > 0 &&
+  usageSource.value && usageSource.value.type !== 'Embedding')
+const targetOptions = computed(() => {
+  const source = usageSource.value
+  if (!source || !usageConflict.value) return []
+  const selected = selectUsages(usageConflict.value, selectedKeys.value)
+  const vision = [...selected.knowledge_bases, ...selected.agents].some(r =>
+    r.bindings.some(b => b === 'vlm_model' || b === 'image_processing_model'))
+  return allModels.value.filter(m => m.id && m.id !== source.id && m.status === 'active' &&
+    m.type === source.type && (!m.owner_user_id || m.owner_user_id === source.owner_user_id) &&
+    (!vision || m.type === 'VLLM' || m.parameters.supports_vision))
+    .map(m => ({ label: m.display_name ? m.display_name + ' · ' + m.name : m.name, value: m.id! }))
+})
+const readyToReplace = computed(() => !replacing.value && selectedKeys.value.size > 0 &&
+  targetOptions.value.some(o => o.value === targetId.value))
+watch(targetOptions, options => {
+  if (!options.some(o => o.value === targetId.value)) targetId.value = ''
+})
+
+function toggleUsage(key: string, checked: boolean) {
+  if (checked) selectedKeys.value.add(key)
+  else selectedKeys.value.delete(key)
+}
+
+let usageRequest = 0
+async function openModelUsages(id: string, fallback?: ModelUsageDetails) {
+  const request = ++usageRequest
+  const source = allModels.value.find(m => m.id === id)
+  try {
+    const details = authStore.hasRole('admin') ? await listModelUsages(id) : fallback
+    if (!details || request !== usageRequest) return
+    usageSource.value = source
+    usageConflict.value = details
+    usageConflictModelName.value = source?.display_name || source?.name || id
+    selectedKeys.value = new Set(usageKeys(details))
+    targetId.value = ''
+    showUsageDialog.value = true
+  } catch {
+    MessagePlugin.error(t('modelSettings.usage.failed'))
+  }
+}
+
+async function submitReplacement(remove: boolean) {
+  const id = usageSource.value?.id
+  if (!id || !usageConflict.value || !readyToReplace.value || (remove && (!allSelected.value || hiddenReferences.value))) return
+  replacing.value = remove ? 'delete' : 'keep'
+  try {
+    await replaceModelUsages(id, targetId.value, selectUsages(usageConflict.value, selectedKeys.value), remove)
+    showUsageDialog.value = false
+    MessagePlugin.success(t(remove ? 'modelSettings.usage.removed' : 'modelSettings.usage.replaced',
+      { count: selectedKeys.value.size }))
+    await loadModels()
+  } catch {
+    MessagePlugin.error(t('modelSettings.usage.failed'))
+    await openModelUsages(id)
+  } finally {
+    replacing.value = ''
+  }
+}
+
 // 删除模型
 const deleteModel = async (_type: ModelType, modelId: string) => {
   const model = allModels.value.find(m => m.id === modelId)
@@ -931,9 +1048,7 @@ const deleteModel = async (_type: ModelType, modelId: string) => {
   } catch (error: any) {
     console.error('删除模型失败:', error)
     if (error instanceof ModelInUseError) {
-      usageConflict.value = error.details
-      usageConflictModelName.value = model?.display_name || model?.name || modelId
-      showUsageDialog.value = true
+      await openModelUsages(modelId, error.details)
       return
     }
     MessagePlugin.error(error.message || t('modelSettings.toasts.deleteFailed'))
@@ -945,6 +1060,7 @@ const openUsageResource = async (
   id: string,
   bindings: readonly string[] = [],
 ) => {
+  if (replacing.value) return
   showUsageDialog.value = false
   const knowledgeBaseSection = modelUsageKnowledgeBaseSection(bindings)
   // The UI store can outlive the route component that owns the KB editor.
@@ -983,6 +1099,9 @@ const openUsageResource = async (
 // 获取模型操作菜单选项
 const getModelOptions = (type: ModelType, model: any) => {
   const options: any[] = []
+  if (authStore.hasRole('admin')) {
+    options.push({ content: t('modelSettings.usage.manage'), value: 'usages' })
+  }
 
   if (model.isBuiltin) {
     if (authStore.isSystemAdmin) {
@@ -1016,7 +1135,9 @@ const getModelOptions = (type: ModelType, model: any) => {
 const handleMenuAction = (data: { value: string }, type: ModelType, model: any) => {
   const value = data.value
 
-  if (value.indexOf('edit-') === 0) {
+  if (value === 'usages') {
+    void openModelUsages(model.id)
+  } else if (value.indexOf('edit-') === 0) {
     editModel(type, model)
   } else if (value.indexOf('copy-') === 0) {
     copyModel(type, model.id)
@@ -1557,7 +1678,7 @@ useAssistantDataChange(() => { void loadModels() }, { areas: ['model'] })
 }
 
 .model-usage-dialog__content {
-  max-height: min(58vh, 560px);
+  max-height: min(44vh, 480px);
   overflow-y: auto;
   padding-right: 4px;
 }
@@ -1604,6 +1725,7 @@ useAssistantDataChange(() => { void loadModels() }, { areas: ['model'] })
 }
 
 .model-usage-resource {
+  flex: 1;
   min-width: 0;
 
   strong {
@@ -1628,7 +1750,21 @@ useAssistantDataChange(() => { void loadModels() }, { areas: ['model'] })
   border-radius: var(--app-radius-md);
 }
 
+.usage-controls, .model-usage-memory {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.usage-controls {
+  flex-direction: column;
+  align-items: stretch;
+  margin-bottom: 12px;
+}
+
 .model-usage-dialog__actions {
+  gap: 8px;
+  flex-wrap: wrap;
   display: flex;
   justify-content: flex-end;
   margin-top: 20px;

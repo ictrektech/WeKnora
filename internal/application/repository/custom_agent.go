@@ -79,13 +79,19 @@ func (r *customAgentRepository) CountByModelID(
 func (r *customAgentRepository) ListModelUsages(
 	ctx context.Context, tenantID uint64, modelID string,
 ) ([]types.ModelUsageResource, error) {
+	return r.listModelUsages(ctx, tenantID, modelID, types.ModelUsageListLimit)
+}
+
+func (r *customAgentRepository) listModelUsages(
+	ctx context.Context, tenantID uint64, modelID string, limit int,
+) ([]types.ModelUsageResource, error) {
 	rows := make([]*types.CustomAgent, 0)
 	query := r.db.WithContext(ctx).
 		Model(&types.CustomAgent{}).
 		Select("id", "name", "config").
 		Where("tenant_id = ?", tenantID)
 	query = scopeCustomAgentsByModelID(query, modelID)
-	if err := query.Order("name ASC, id ASC").Limit(types.ModelUsageListLimit).Find(&rows).Error; err != nil {
+	if err := query.Order("name ASC, id ASC").Limit(limit).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 

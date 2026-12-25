@@ -3539,3 +3539,8 @@ func (f *installFixture) currentInstallMessageID() string {
 	}
 	return row.InstallMessageID
 }
+
+func (s *installModelService) GetModelForManagement(ctx context.Context, id string) (*types.Model, error) {
+	return s.GetModelByID(ctx, id)
+}
+func (s *installModelService) CancelModelDownload(context.Context, string) {}

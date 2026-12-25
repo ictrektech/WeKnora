@@ -293,6 +293,9 @@ func validateBuiltinModelEntry(e *BuiltinModelEntry, index int) error {
 			"entry %d (%s) has unknown type %q (expected one of: KnowledgeQA, Embedding, Rerank, VLLM, ASR)",
 			index, e.ID, e.Type)
 	}
+	if e.Source != ModelSourceLocal && (e.Status == ModelStatusDownloading || e.Status == ModelStatusDownloadFailed) {
+		return errBuiltinModel("entry %d (%s) download status requires a local model", index, e.ID)
+	}
 	if e.Status != "" {
 		if _, ok := validBuiltinModelStatuses[e.Status]; !ok {
 			return errBuiltinModel(

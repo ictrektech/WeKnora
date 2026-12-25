@@ -1,6 +1,6 @@
 import { get, post, postUpload, put, del } from '../../utils/request';
 import i18n from '@/i18n'
-import { ModelInUseError, modelInUseErrorFromRequest } from './modelUsage'
+import { ModelInUseError, modelInUseErrorFromRequest, type ModelUsageDetails } from './modelUsage'
 
 export * from './modelUsage'
 
@@ -220,6 +220,19 @@ export function updateModel(id: string, data: Partial<ModelConfig>): Promise<Mod
         reject(error);
       });
   });
+}
+
+export async function listModelUsages(id: string): Promise<ModelUsageDetails> {
+  const result = await get('/api/v1/models/' + encodeURIComponent(id) + '/usages')
+  if (!result.success) throw new Error(result.message)
+  return result.data
+}
+
+export async function replaceModelUsages(id: string, target: string, selected: ModelUsageDetails, remove: boolean) {
+  const result = await post('/api/v1/models/' + encodeURIComponent(id) + '/replace', {
+    target_id: target, delete_source: remove, selected,
+  })
+  if (!result.success) throw new Error(result.message)
 }
 
 // 删除模型

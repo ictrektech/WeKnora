@@ -19,6 +19,10 @@ type ModelService interface {
 	// identifier; displayName is the caller-chosen label. Stored credentials
 	// are copied with the row. An active local model is not downloaded again.
 	CopyModel(ctx context.Context, sourceID, displayName string) (*types.Model, error)
+	// GetModelForManagement reads a visible configuration regardless of readiness.
+	GetModelForManagement(ctx context.Context, id string) (*types.Model, error)
+	// CancelModelDownload stops an in-process pull after a committed deletion.
+	CancelModelDownload(ctx context.Context, id string)
 	// GetModelByID gets a model by ID
 	GetModelByID(ctx context.Context, id string) (*types.Model, error)
 	// ListModels lists all models
@@ -65,6 +69,8 @@ type ModelRepository interface {
 	) ([]*types.Model, error)
 	// Update updates a model
 	Update(ctx context.Context, model *types.Model) error
+	// FinishDownload changes only the status of a still-pending local model.
+	FinishDownload(ctx context.Context, tenantID uint64, id, name string, status types.ModelStatus) error
 	// Delete deletes a model
 	Delete(ctx context.Context, tenantID uint64, id string) error
 	// ClearDefaultByType clears the default flag for all models of a specific type

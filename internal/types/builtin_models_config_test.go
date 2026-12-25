@@ -527,3 +527,14 @@ func TestLoadBuiltinModelsConfig_PreservesEntryIDOverBeforeCreate(t *testing.T) 
 	assert.Equal(t, []string{"stable-id-123"}, ids,
 		"YAML-declared id must survive across reloads (no UUID regeneration)")
 }
+
+func TestBuiltinModelDownloadStatusRequiresLocalSource(t *testing.T) {
+	for _, status := range []ModelStatus{ModelStatusDownloading, ModelStatusDownloadFailed} {
+		e := &BuiltinModelEntry{ID: "test", Type: ModelTypeKnowledgeQA, Status: status}
+		require.Error(t, validateBuiltinModelEntry(e, 0))
+		e.Source = ModelSourceRemote
+		require.Error(t, validateBuiltinModelEntry(e, 0))
+		e.Source = ModelSourceLocal
+		require.NoError(t, validateBuiltinModelEntry(e, 0))
+	}
+}

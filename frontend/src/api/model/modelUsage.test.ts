@@ -11,7 +11,7 @@ import {
   modelUsageListTruncated,
   modelUsageResourceCount,
   modelUsageResourceRoute,
-  parseModelUsageDetails,
+  parseModelUsageDetails, usageKeys, selectUsages,
 } from './modelUsage'
 
 const details = {
@@ -138,4 +138,23 @@ test('maps agent bindings to the configuration section that owns them', () => {
   assert.equal(modelUsageAgentSection(['future_binding']), 'model')
   assert.equal(modelUsageAgentSection(['chat_model', 'vlm_model']), 'model')
   assert.equal(modelUsageAgentSection(['vlm_model', 'follow_up_model']), 'multimodal')
+})
+
+test('selection keeps all bindings and distinguishes identical IDs across resource types', () => {
+  const row = { id: 'same', name: 'A', bindings: ['summary_model', 'question_model'] }
+  const usage = { knowledge_bases: [row], agents: [{ ...row, bindings: ['chat_model'] }],
+    knowledge_base_total: 1, agent_total: 1, long_term_memory: { bindings: ['extract_model'] } }
+  assert.deepEqual(selectUsages(usage, new Set(usageKeys(usage))), usage)
+  const partial = selectUsages(usage, new Set(['kb:same']))
+  assert.deepEqual(partial.knowledge_bases, [row])
+  assert.equal(partial.agent_total, 0)
+  assert.deepEqual(partial.long_term_memory.bindings, [])
+  assert.equal(usageKeys(usage).length, 3)
+})
+
+test('hidden references still block deletion without exposing resource names', () => {
+  const parsed = parseModelUsageDetails({ knowledge_bases: [], knowledge_base_total: 1,
+    agents: [], long_term_memory: { bindings: [] } })
+  assert.equal(parsed?.knowledge_base_total, 1)
+  assert.deepEqual(usageKeys(parsed!), [])
 })

@@ -12,6 +12,7 @@ import (
 
 	modelruntime "github.com/Tencent/WeKnora/internal/models/runtime"
 
+	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/handler/dto"
@@ -31,6 +32,7 @@ import (
 // ModelHandler handles HTTP requests for model-related operations
 // It implements the necessary methods to create, retrieve, update, and delete models
 type ModelHandler struct {
+	usage           *repository.ModelUsageStore
 	service         interfaces.ModelService
 	desensitizeRepo interfaces.UserModelDesensitizationRepository
 }
@@ -330,7 +332,7 @@ func (h *ModelHandler) GetModel(c *gin.Context) {
 	}
 
 	logger.Infof(ctx, "Retrieving model, ID: %s", id)
-	model, err := h.service.GetModelByID(ctx, id)
+	model, err := h.service.GetModelForManagement(ctx, id)
 	if err != nil {
 		if err == service.ErrModelNotFound {
 			logger.Warnf(ctx, "Model not found, ID: %s", id)
@@ -1117,7 +1119,7 @@ func (h *ModelHandler) DeleteModel(c *gin.Context) {
 		return
 	}
 
-	model, err := h.service.GetModelByID(ctx, id)
+	model, err := h.service.GetModelForManagement(ctx, id)
 	if err != nil {
 		if err == service.ErrModelNotFound {
 			c.Error(errors.NewNotFoundError("Model not found"))

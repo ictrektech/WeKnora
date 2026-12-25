@@ -94,7 +94,7 @@ export function parseModelUsageDetails(value: unknown): ModelUsageDetails | null
     knowledge_base_total: parseTotal(value.knowledge_base_total, knowledgeBases.length),
     agent_total: parseTotal(value.agent_total, agents.length),
   }
-  if (knowledgeBases.length === 0 && agents.length === 0 && memoryBindings.length === 0) {
+  if (details.knowledge_base_total === 0 && details.agent_total === 0 && memoryBindings.length === 0) {
     return null
   }
   return details
@@ -182,5 +182,23 @@ export function modelUsageResourceRoute(
   return {
     path: '/platform/agents',
     query: { edit: id, section: modelUsageAgentSection(bindings) },
+  }
+}
+
+export function usageKeys(d: ModelUsageDetails): string[] {
+  return [
+    ...d.knowledge_bases.map(row => 'kb:' + row.id),
+    ...d.agents.map(row => 'agent:' + row.id),
+    ...(d.long_term_memory.bindings.length ? ['memory'] : []),
+  ]
+}
+
+export function selectUsages(d: ModelUsageDetails, keys: Set<string>): ModelUsageDetails {
+  const knowledge_bases = d.knowledge_bases.filter(row => keys.has('kb:' + row.id))
+  const agents = d.agents.filter(row => keys.has('agent:' + row.id))
+  return {
+    knowledge_bases, agents,
+    knowledge_base_total: knowledge_bases.length, agent_total: agents.length,
+    long_term_memory: keys.has('memory') ? d.long_term_memory : { bindings: [] },
   }
 }

@@ -742,7 +742,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(session.NewHandler))
 	must(container.Provide(handler.NewMessageHandler))
 	must(container.Provide(handler.NewMessageSuggestionHandler))
-	must(container.Provide(handler.NewModelHandler))
+	must(container.Provide(repository.NewModelUsageStore))
+	must(container.Provide(handler.NewModelHandlerWithUsage))
 	must(container.Provide(handler.NewModelGovernanceHandler))
 	must(container.Provide(handler.NewSandboxConfigHandler))
 	must(container.Provide(func(

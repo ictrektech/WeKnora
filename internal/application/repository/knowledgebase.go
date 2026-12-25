@@ -277,6 +277,12 @@ func (r *knowledgeBaseRepository) CountByModelID(
 func (r *knowledgeBaseRepository) ListModelUsages(
 	ctx context.Context, tenantID uint64, modelID string,
 ) ([]types.ModelUsageResource, error) {
+	return r.listModelUsages(ctx, tenantID, modelID, types.ModelUsageListLimit)
+}
+
+func (r *knowledgeBaseRepository) listModelUsages(
+	ctx context.Context, tenantID uint64, modelID string, limit int,
+) ([]types.ModelUsageResource, error) {
 	rows := make([]*types.KnowledgeBase, 0)
 	query := r.db.WithContext(ctx).
 		Model(&types.KnowledgeBase{}).
@@ -286,8 +292,12 @@ func (r *knowledgeBaseRepository) ListModelUsages(
 			"question_generation_config",
 		).
 		Where("tenant_id = ?", tenantID)
+	// Private V-Note and managed archive configurations have their own write paths.
+	// CountByModelID still includes them so deletion cannot orphan a hidden binding.
+	query = query.Where("COALESCE(private_owner_id, '') = '' AND substr(COALESCE(description, ''), 1, length(?)) <> ?",
+		types.ManagedSmartArchiveKnowledgeBaseMarker, types.ManagedSmartArchiveKnowledgeBaseMarker)
 	query = scopeKnowledgeBasesByModelID(query, modelID)
-	if err := query.Order("name ASC, id ASC").Limit(types.ModelUsageListLimit).Find(&rows).Error; err != nil {
+	if err := query.Order("name ASC, id ASC").Limit(limit).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 
